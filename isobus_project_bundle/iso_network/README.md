@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.1)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.2)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.

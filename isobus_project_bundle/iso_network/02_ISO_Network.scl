@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network versie 0.1 (2026-11-30)
+//  ISO_Network versie 0.2 (2026-11-30)
 //  Zoekt de adressen op de ISOBUS en houdt ze bij, los van VT_Client en TC_Client:
 //    - vraagt bij de start (en op verzoek) alle adresclaims op (Request PGN 0xEE00 vanaf het
 //      nuladres 16#FE, dus zonder eigen adres) en luistert daarna naar elke Address Claimed;
@@ -9,14 +9,15 @@
 //    - zoekt opnieuw als de VT 3 s geen VT Status meer stuurt (de Fendt wisselde van adres).
 //  Eigen receive proxy (alles ontvangen, zonder filter) en eigen transmit proxy.
 //  Vereist: Siemens-bibliotheek LCan en 01_NET_Types.udt.
+//  Versie 0.2 – 2026-11-30 – nodes[].isoName (name is gereserveerd in TIA).
 //  Versie 0.1 – 2026-11-30 – eerste versie.
 // =====================================================================
 
 FUNCTION "NET_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.1'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.2'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.1
-//iso_network versie 0.1 (2026-11-30)
+VERSION : 0.2
+//iso_network versie 0.2 (2026-11-30)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -26,7 +27,7 @@ VERSION : 0.1
    END_VAR
 
 BEGIN
-	// iso_network versie 0.1 (2026-11-30)
+	// iso_network versie 0.2 (2026-11-30)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -35,12 +36,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ISO_Network"
-TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.1'
+TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.2'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.1
-//iso_network versie 0.1 (2026-11-30)
+VERSION : 0.2
+//iso_network versie 0.2 (2026-11-30)
 //Elke cyclus aanroepen, vóór VT_Client. vtAddress = 16#FF zolang er geen VT gevonden is.
    VAR_INPUT
       enable : Bool;   // TRUE = actief, positieve flank = (her)start met een lege tabel
@@ -109,7 +110,7 @@ VERSION : 0.1
 
 
 BEGIN
-	// iso_network versie 0.1 (2026-11-30)
+	// iso_network versie 0.2 (2026-11-30)
 	#now := TIME_TCK();
 
 	REGION Start en opnieuw zoeken
@@ -206,7 +207,7 @@ BEGIN
 	                IF #nodes[#i].used THEN
 	                    #same := TRUE;
 	                    FOR #b := 0 TO 7 DO
-	                        IF #nodes[#i].name[#b] <> #rxData[#b] THEN
+	                        IF #nodes[#i].isoName[#b] <> #rxData[#b] THEN
 	                            #same := FALSE;
 	                        END_IF;
 	                    END_FOR;
@@ -232,7 +233,7 @@ BEGIN
 	                END_IF;
 	                #nodes[#k].used := TRUE;
 	                #nodes[#k].address := #sa;
-	                #nodes[#k].name := #rxData;
+	                #nodes[#k].isoName := #rxData;
 	                #nodes[#k].identity := DWORD_TO_UDINT(SHL(IN := BYTE_TO_DWORD(#rxData[2] AND 16#1F), N := 16)
 	                                       OR SHL(IN := BYTE_TO_DWORD(#rxData[1]), N := 8) OR BYTE_TO_DWORD(#rxData[0]));
 	                #nodes[#k].manufacturer := WORD_TO_UINT(SHL(IN := BYTE_TO_WORD(#rxData[3]), N := 3)

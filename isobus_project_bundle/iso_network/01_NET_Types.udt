@@ -1,15 +1,16 @@
 // =====================================================================
-//  ISO_Network-datatypes versie 0.1 (2026-11-30), horen bij ISO_Network 0.1
+//  ISO_Network-datatypes versie 0.2 (2026-11-30), horen bij ISO_Network 0.2
 //  Eerst importeren.
+//  Versie 0.2 – 2026-11-30 – typeNetNode: name heet nu isoName (name is gereserveerd in TIA).
 //  Versie 0.1 – 2026-11-30 – eerste versie.
 // =====================================================================
 
 TYPE "typeNetNode"
-VERSION : 0.1
+VERSION : 0.2
    STRUCT
       used : Bool;   // plaats in gebruik
       address : Byte;   // bronadres (16#00..16#FD)
-      name : Array[0..7] of Byte;   // 64-bit ISO NAME zoals ontvangen (byte 0 eerst)
+      isoName : Array[0..7] of Byte;   // 64-bit ISO NAME zoals ontvangen (byte 0 eerst)
       identity : UDInt;   // identiteitsnummer (21 bit)
       manufacturer : UInt;   // fabrikantcode (11 bit)
       functionCode : Byte;   // functie (29 = VT, 130 = TC, 134 = tractor-ECU, 61 = file server, ...)
