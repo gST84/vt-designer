@@ -1,0 +1,45 @@
+// =====================================================================
+//  ISO_Network-datatypes versie 0.1 (2026-11-30), horen bij ISO_Network 0.1
+//  Eerst importeren.
+//  Versie 0.1 – 2026-11-30 – eerste versie.
+// =====================================================================
+
+TYPE "typeNetNode"
+VERSION : 0.1
+   STRUCT
+      used : Bool;   // plaats in gebruik
+      address : Byte;   // bronadres (16#00..16#FD)
+      name : Array[0..7] of Byte;   // 64-bit ISO NAME zoals ontvangen (byte 0 eerst)
+      identity : UDInt;   // identiteitsnummer (21 bit)
+      manufacturer : UInt;   // fabrikantcode (11 bit)
+      functionCode : Byte;   // functie (29 = VT, 130 = TC, 134 = tractor-ECU, 61 = file server, ...)
+      functionInstance : Byte;   // functie-instantie (0..31)
+      ecuInstance : Byte;   // ECU-instantie (0..7)
+      deviceClass : Byte;   // apparaatklasse (0..127)
+      industryGroup : Byte;   // industriegroep (2 = landbouw)
+      selfConfigurable : Bool;   // adres kan veranderen
+      isVt : Bool;   // stuurt VT Status (PGN 0xE600, FE) of functie 29
+      claims : UInt;   // aantal ontvangen Address Claimed
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeNetDiag"
+VERSION : 0.1
+   STRUCT
+      stateText : String[40];
+      scans : UDInt;   // verstuurde vragen naar alle adresclaims
+      claimsSeen : UDInt;   // ontvangen Address Claimed (PGN 0xEE00)
+      vtStatusSeen : UDInt;   // ontvangen VT Status (alle VT's)
+      lastVtStatusFrom : Byte;   // bron van de laatste VT Status
+      tableFull : Bool;   // meer dan 32 toestellen
+      rxFrames : UDInt;
+      txFrames : UDInt;
+      rcvStatus : Word;
+      sendStatus : Word;
+      sendTimeouts : UDInt;
+      conflicts : UDInt;   // iemand anders claimde myAddress met een andere NAME
+      lastConflictName : Array[0..7] of Byte;
+   END_STRUCT;
+
+END_TYPE

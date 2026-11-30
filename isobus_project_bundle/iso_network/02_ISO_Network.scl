@@ -1,0 +1,379 @@
+// =====================================================================
+//  ISO_Network versie 0.1 (2026-11-30)
+//  Zoekt de adressen op de ISOBUS en houdt ze bij, los van VT_Client en TC_Client:
+//    - vraagt bij de start (en op verzoek) alle adresclaims op (Request PGN 0xEE00 vanaf het
+//      nuladres 16#FE, dus zonder eigen adres) en luistert daarna naar elke Address Claimed;
+//    - herkent een VT ook aan zijn VT Status (PGN 0xE600, FE), ook als zijn claim gemist werd;
+//    - geeft het adres van de VT (functie 29), de task controller (130), de tractor-ECU (134)
+//      en de file server (61), en een tabel met alle toestellen en hun NAME;
+//    - zoekt opnieuw als de VT 3 s geen VT Status meer stuurt (de Fendt wisselde van adres).
+//  Eigen receive proxy (alles ontvangen, zonder filter) en eigen transmit proxy.
+//  Vereist: Siemens-bibliotheek LCan en 01_NET_Types.udt.
+//  Versie 0.1 – 2026-11-30 – eerste versie.
+// =====================================================================
+
+FUNCTION "NET_Elapsed" : Time
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.1'
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+//iso_network versie 0.1 (2026-11-30)
+   VAR_INPUT
+      since : Time;
+      now : Time;
+   END_VAR
+   VAR_TEMP
+      t : Time;
+   END_VAR
+
+BEGIN
+	// iso_network versie 0.1 (2026-11-30)
+	#t := #now - #since;
+	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
+	    #t := #t + T#24D_20H_31M_23S_647MS;
+	END_IF;
+	#NET_Elapsed := #t;
+END_FUNCTION
+
+FUNCTION_BLOCK "ISO_Network"
+TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.1'
+{ S7_Optimized_Access := 'TRUE' }
+AUTHOR : 'Claude'
+FAMILY : ISOBUS
+VERSION : 0.1
+//iso_network versie 0.1 (2026-11-30)
+//Elke cyclus aanroepen, vóór VT_Client. vtAddress = 16#FF zolang er geen VT gevonden is.
+   VAR_INPUT
+      enable : Bool;   // TRUE = actief, positieve flank = (her)start met een lege tabel
+      myAddress : Byte := 16#90;   // adres van onze werkset: een claim van iemand anders op dit adres = conflict
+      canStatus : Byte;   // statusbyte van de CM CAN
+      rescan : Bool;   // positieve flank: tabel wissen en opnieuw alle adresclaims vragen
+      rescanInterval : Time := T#0S;   // ook periodiek opnieuw zoeken; T#0S = enkel bij start, rescan of VT kwijt
+      vtLostTime : Time := T#3S;   // zo lang geen VT Status van vtAddress → opnieuw zoeken
+      collectTime : Time := T#1500MS;   // zo lang na de vraag antwoorden verzamelen voor ready
+   END_VAR
+
+   VAR_OUTPUT
+      ready : Bool;   // eerste zoekronde klaar
+      vtAddress : Byte;   // adres van de VT (16#FF = geen gevonden)
+      tcAddress : Byte;   // task controller, functie 130 (16#FF = geen)
+      tecuAddress : Byte;   // tractor-ECU, functie 134 (16#FF = geen)
+      fileServerAddress : Byte;   // file server, functie 61 (16#FF = geen)
+      vtFound : Bool;
+      nodeCount : Int;   // aantal toestellen in de tabel
+      addressConflict : Bool;   // iemand anders claimt myAddress
+      nodes : Array[0..31] of "typeNetNode";
+      diag : "typeNetDiag";
+   END_VAR
+
+   VAR_IN_OUT
+      rxProxyIn : "LCan_typeRcvInTransparentMessage";   // eigen receive proxy (niet die van VT_Client)
+      rxProxyOut : "LCan_typeRcvOutTransparentMessage";
+      txProxyIn : "LCan_typeSendInTransparentMessage";   // eigen transmit proxy
+      txProxyOut : "LCan_typeSendOutTransparentMessage";
+   END_VAR
+
+   VAR
+      rcv : "LCan_RcvTransparentMessage";
+      snd : "LCan_SendTransparentMessage";
+      rxData : Array[0..7] of Byte;
+      rxAck : Bool;
+      rxClear : Bool;
+      txData : Array[0..7] of Byte;
+      txId : DWord;
+      txExec : Bool;
+      txState : Int;   // 0 vrij, 1 bezig, 2 één cyclus execute = FALSE
+      txRequest : Bool;   // Request for Address Claimed nog te versturen
+      tTx : Time;
+      st : Int;   // 0 uit, 1 tabel wissen, 2 vraag sturen, 3 antwoorden verzamelen, 4 bijhouden
+      tState : Time;
+      tScan : Time;
+      tVtStatus : Time;
+      enableOld : Bool;
+      rescanOld : Bool;
+      keepTable : Bool;   // bij de volgende zoekronde de tabel niet wissen
+      diagEmpty : "typeNetDiag";
+      nodeEmpty : "typeNetNode";
+   END_VAR
+
+   VAR_TEMP
+      now : Time;
+      pf : Byte;
+      ps : Byte;
+      sa : Byte;
+      i : Int;
+      k : Int;
+      b : Int;
+      same : Bool;
+      oldVt : Byte;
+   END_VAR
+
+
+BEGIN
+	// iso_network versie 0.1 (2026-11-30)
+	#now := TIME_TCK();
+
+	REGION Start en opnieuw zoeken
+	    IF #enable AND NOT #enableOld THEN
+	        #diag := #diagEmpty;
+	        #keepTable := FALSE;
+	        #st := 1;
+	        #txState := 0;
+	        #txExec := FALSE;
+	        #txRequest := FALSE;
+	    ELSIF NOT #enable THEN
+	        #st := 0;
+	        #ready := FALSE;
+	    END_IF;
+	    #enableOld := #enable;
+
+	    IF #st = 4 THEN
+	        IF (#rescan AND NOT #rescanOld)
+	            OR (#vtFound AND "NET_Elapsed"(since := #tVtStatus, now := #now) > #vtLostTime) THEN
+	            #keepTable := FALSE;   // tabel wissen: verouderde adressen weg
+	            #st := 1;
+	        ELSIF #rescanInterval > T#0S AND "NET_Elapsed"(since := #tScan, now := #now) >= #rescanInterval THEN
+	            #keepTable := TRUE;   // periodiek: tabel houden, enkel bijwerken (vtAddress blijft staan)
+	            #st := 1;
+	        END_IF;
+	    END_IF;
+	    #rescanOld := #rescan;
+	END_REGION
+
+	REGION Toestandsmachine
+	    CASE #st OF
+	        1:  // tabel wissen en ontvangstbuffer leegmaken: de antwoorden op de vraag passen er dan in
+	            IF NOT #keepTable THEN
+	                FOR #i := 0 TO 31 DO
+	                    #nodes[#i] := #nodeEmpty;
+	                END_FOR;
+	                #addressConflict := FALSE;
+	            END_IF;
+	            #keepTable := FALSE;
+	            #rxClear := TRUE;
+	            #tState := #now;
+	            #st := 2;
+
+	        2:  // na 100 ms: Request for Address Claimed aan iedereen, vanaf het nuladres
+	            IF "NET_Elapsed"(since := #tState, now := #now) >= T#100MS THEN
+	                #txRequest := TRUE;
+	                #diag.scans := #diag.scans + 1;
+	                #tState := #now;
+	                #tScan := #now;
+	                #st := 3;
+	            END_IF;
+
+	        3:  // antwoorden verzamelen
+	            IF "NET_Elapsed"(since := #tState, now := #now) >= #collectTime THEN
+	                #ready := TRUE;
+	                #tVtStatus := #now;   // de VT krijgt vtLostTime om zich te tonen
+	                #st := 4;
+	            END_IF;
+	    END_CASE;
+	END_REGION
+
+	REGION Ontvangen (alles, één frame per 2 cycli)
+	    #rcv(enable := #st >= 1,
+	         canModulStatusByte := #canStatus,
+	         deviceType := FALSE,
+	         ignoreRcvFilterSetting := TRUE,
+	         resetRcvMsgBuffer := #rxClear,
+	         ackMessage := #rxAck,
+	         inputArea := #rxProxyIn,
+	         outputArea := #rxProxyOut,
+	         messageData := #rxData);
+	    #diag.rcvStatus := #rcv.status;
+	    #rxClear := FALSE;
+
+	    #rxAck := #rcv.valid AND NOT #rxAck;
+
+	    IF #rxAck THEN
+	        #diag.rxFrames := #diag.rxFrames + 1;
+	        #pf := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 16));
+	        #ps := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 8));
+	        #sa := DWORD_TO_BYTE(#rcv.messageId);
+
+	        // ---- Address Claimed (PGN 0xEE00): NAME in byte 0..7
+	        IF #pf = 16#EE AND #sa < 16#FE THEN
+	            #diag.claimsSeen := #diag.claimsSeen + 1;
+	            IF #sa = #myAddress THEN
+	                #addressConflict := TRUE;   // onze eigen frames ontvangen we niet: dit is iemand anders
+	                #diag.conflicts := #diag.conflicts + 1;
+	                #diag.lastConflictName := #rxData;
+	            END_IF;
+	            // zelfde NAME al bekend (bv. op een ander adres)? anders een vrije plaats
+	            #k := -1;
+	            FOR #i := 0 TO 31 DO
+	                IF #nodes[#i].used THEN
+	                    #same := TRUE;
+	                    FOR #b := 0 TO 7 DO
+	                        IF #nodes[#i].name[#b] <> #rxData[#b] THEN
+	                            #same := FALSE;
+	                        END_IF;
+	                    END_FOR;
+	                    IF #same AND #k < 0 THEN
+	                        #k := #i;
+	                    ELSIF NOT #same AND #nodes[#i].address = #sa THEN
+	                        #nodes[#i] := #nodeEmpty;   // een ander toestel nam dit adres over
+	                    END_IF;
+	                END_IF;
+	            END_FOR;
+	            IF #k < 0 THEN
+	                FOR #i := 0 TO 31 DO
+	                    IF NOT #nodes[#i].used AND #k < 0 THEN
+	                        #k := #i;
+	                    END_IF;
+	                END_FOR;
+	            END_IF;
+	            IF #k < 0 THEN
+	                #diag.tableFull := TRUE;
+	            ELSE
+	                IF #nodes[#k].used AND #nodes[#k].address <> #sa THEN
+	                    #nodes[#k].isVt := FALSE;   // verhuisd: VT Status opnieuw afwachten
+	                END_IF;
+	                #nodes[#k].used := TRUE;
+	                #nodes[#k].address := #sa;
+	                #nodes[#k].name := #rxData;
+	                #nodes[#k].identity := DWORD_TO_UDINT(SHL(IN := BYTE_TO_DWORD(#rxData[2] AND 16#1F), N := 16)
+	                                       OR SHL(IN := BYTE_TO_DWORD(#rxData[1]), N := 8) OR BYTE_TO_DWORD(#rxData[0]));
+	                #nodes[#k].manufacturer := WORD_TO_UINT(SHL(IN := BYTE_TO_WORD(#rxData[3]), N := 3)
+	                                           OR SHR(IN := BYTE_TO_WORD(#rxData[2]), N := 5));
+	                #nodes[#k].ecuInstance := #rxData[4] AND 16#07;
+	                #nodes[#k].functionInstance := SHR(IN := #rxData[4], N := 3);
+	                #nodes[#k].functionCode := #rxData[5];
+	                #nodes[#k].deviceClass := SHR(IN := #rxData[6], N := 1);
+	                #nodes[#k].industryGroup := SHR(IN := #rxData[7], N := 4) AND 16#07;
+	                #nodes[#k].selfConfigurable := (#rxData[7] AND 16#80) <> 16#00;
+	                IF #rxData[5] = 16#1D THEN
+	                    #nodes[#k].isVt := TRUE;
+	                END_IF;
+	                #nodes[#k].claims := #nodes[#k].claims + 1;
+	            END_IF;
+
+	        // ---- VT Status (PGN 0xE600 aan iedereen, byte 0 = FE)
+	        ELSIF #pf = 16#E6 AND #ps = 16#FF AND #rxData[0] = 16#FE AND #sa < 16#FE THEN
+	            #diag.vtStatusSeen := #diag.vtStatusSeen + 1;
+	            #diag.lastVtStatusFrom := #sa;
+	            IF #vtFound AND #sa = #vtAddress THEN
+	                #tVtStatus := #now;
+	            END_IF;
+	            #k := -1;
+	            FOR #i := 0 TO 31 DO
+	                IF #nodes[#i].used AND #nodes[#i].address = #sa THEN
+	                    #k := #i;
+	                END_IF;
+	            END_FOR;
+	            IF #k < 0 THEN   // claim gemist: toch opnemen, NAME onbekend
+	                FOR #i := 0 TO 31 DO
+	                    IF NOT #nodes[#i].used AND #k < 0 THEN
+	                        #k := #i;
+	                    END_IF;
+	                END_FOR;
+	                IF #k >= 0 THEN
+	                    #nodes[#k] := #nodeEmpty;
+	                    #nodes[#k].used := TRUE;
+	                    #nodes[#k].address := #sa;
+	                    #nodes[#k].functionCode := 16#1D;
+	                END_IF;
+	            END_IF;
+	            IF #k >= 0 THEN
+	                #nodes[#k].isVt := TRUE;
+	            END_IF;
+	        END_IF;
+	    END_IF;
+	END_REGION
+
+	REGION Adressen kiezen
+	    #oldVt := #vtAddress;
+	    #vtAddress := 16#FF;
+	    #tcAddress := 16#FF;
+	    #tecuAddress := 16#FF;
+	    #fileServerAddress := 16#FF;
+	    #nodeCount := 0;
+	    // eerst instantie 0, dan de eerste die gevonden werd
+	    FOR #i := 0 TO 31 DO
+	        IF #nodes[#i].used THEN
+	            #nodeCount := #nodeCount + 1;
+	            IF #nodes[#i].isVt AND #nodes[#i].functionInstance = 0 AND #vtAddress = 16#FF THEN
+	                #vtAddress := #nodes[#i].address;
+	            END_IF;
+	            IF #nodes[#i].functionCode = 130 AND #nodes[#i].functionInstance = 0 AND #tcAddress = 16#FF THEN
+	                #tcAddress := #nodes[#i].address;
+	            END_IF;
+	            IF #nodes[#i].functionCode = 134 AND #tecuAddress = 16#FF THEN
+	                #tecuAddress := #nodes[#i].address;
+	            END_IF;
+	            IF #nodes[#i].functionCode = 61 AND #fileServerAddress = 16#FF THEN
+	                #fileServerAddress := #nodes[#i].address;
+	            END_IF;
+	        END_IF;
+	    END_FOR;
+	    FOR #i := 0 TO 31 DO
+	        IF #nodes[#i].used THEN
+	            IF #nodes[#i].isVt AND #vtAddress = 16#FF THEN
+	                #vtAddress := #nodes[#i].address;
+	            END_IF;
+	            IF #nodes[#i].functionCode = 130 AND #tcAddress = 16#FF THEN
+	                #tcAddress := #nodes[#i].address;
+	            END_IF;
+	        END_IF;
+	    END_FOR;
+	    #vtFound := #vtAddress <> 16#FF;
+	    IF #vtAddress <> #oldVt THEN
+	        #tVtStatus := #now;   // nieuw VT-adres: vtLostTime opnieuw laten lopen
+	    END_IF;
+	END_REGION
+
+	REGION Zenden (Request for Address Claimed)
+	    CASE #txState OF
+	        0:
+	            IF #txRequest THEN
+	                #txId := 16#18EAFFFE;   // Request, aan iedereen, vanaf het nuladres
+	                #txData[0] := 16#00;   // gevraagde PGN 0x00EE00
+	                #txData[1] := 16#EE;
+	                #txData[2] := 16#00;
+	                FOR #i := 3 TO 7 DO
+	                    #txData[#i] := 16#FF;
+	                END_FOR;
+	                #txRequest := FALSE;
+	                #txExec := TRUE;
+	                #tTx := #now;
+	                #txState := 1;
+	            END_IF;
+	        1:
+	            IF #snd.done OR #snd.error THEN
+	                IF #snd.error THEN
+	                    #diag.sendStatus := #snd.status;
+	                ELSE
+	                    #diag.txFrames := #diag.txFrames + 1;
+	                END_IF;
+	                #txExec := FALSE;
+	                #txState := 2;
+	            ELSIF "NET_Elapsed"(since := #tTx, now := #now) > T#1S THEN
+	                #diag.sendTimeouts := #diag.sendTimeouts + 1;
+	                #txExec := FALSE;
+	                #txState := 2;
+	            END_IF;
+	        2:
+	            #txState := 0;
+	    END_CASE;
+
+	    #snd(execute := #txExec,
+	         messageIdFormat := TRUE,
+	         messageId := #txId,
+	         rtrFrame := FALSE,
+	         canModulStatusByte := #canStatus,
+	         deviceType := FALSE,
+	         inputArea := #txProxyIn,
+	         outputArea := #txProxyOut,
+	         messageData := #txData);
+	END_REGION
+
+	REGION Uitgangen
+	    CASE #st OF
+	        0: #diag.stateText := 'uit';
+	        1, 2: #diag.stateText := 'adresclaims vragen';
+	        3: #diag.stateText := 'antwoorden verzamelen';
+	        4: #diag.stateText := 'bijhouden';
+	    END_CASE;
+	END_REGION
+END_FUNCTION_BLOCK
