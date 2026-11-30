@@ -5,7 +5,7 @@ import { validate } from '../iso/validate.js';
 import { tiaSource } from '../export/tia.js';
 import { codesysGvl, codesysXml, codesysProjectObjects, codesysBlockObjects, plcopenXml, stText, stHeader } from '../export/codesys.js';
 import { listing } from '../export/listing.js';
-import { tiaIoDb, tiaIoMap } from '../export/io.js';
+import { tiaIoDb, tiaIoMap, tiaVtTypes } from '../export/io.js';
 import { sanitizeName, label } from '../model.js';
 import { zip, utf8 } from '../zip.js';
 import { tiaTcPool, ddopBytes, ddopListing } from '../export/tcpool.js';
@@ -29,6 +29,7 @@ const SECTIONS = [
 
 // Generated files of the TIA section, in import order around the fixed blocks.
 const tiaFiles = (p) => [
+  { name: 'VT_Types.udt', data: tiaVtTypes(p) },
   { name: `${p.export.tiaDb}.db`, data: tiaSource(p) },
   { name: `${p.export.ioDb}.db`, data: tiaIoDb(p) },
   { name: `${p.export.ioDb}Map.scl`, data: tiaIoMap(p) },
@@ -56,9 +57,11 @@ const importOrder = (p) => [
 
 const TARGETS = [
   { key: 'tia', section: 'tia', label: 'Pool-DB', file: (p) => `${p.export.tiaDb}.db`, text: tiaSource,
-    hint: 'Externe bronbestanden › Nieuw extern bestand toevoegen › dit .db-bestand › rechtsklik › Blokken genereren uit bron. Aan VT_Client: poolSize := "<DB>".size, chunkCount := "<DB>".chunkCount, pool := "<DB>".data, chunkStart := "<DB>".chunkStart, chunkLength := "<DB>".chunkLength; object-ID\'s als "<DB>".id.<naam>.' },
+    hint: 'Externe bronbestanden › Nieuw extern bestand toevoegen › dit .db-bestand › rechtsklik › Blokken genereren uit bron (na VT_Types.udt). Aan VT_Client: pool := "<DB>"; object-ID\'s als "<DB>".id.<naam>.' },
   { key: 'io', section: 'tia', label: 'Interface-DB', file: (p) => `${p.export.ioDb}.db`, text: tiaIoDb,
-    hint: 'Voor FB VT_Client. Aan VT_Client: num/str/flag/key := "<DB>".sys.num/.str/.flag/.key, ctrl := "<DB>".sys.ctrl.' },
+    hint: 'Voor FB VT_Client (na VT_Types.udt). Aan VT_Client: io := "<DB>".' },
+  { key: 'types', section: 'tia', label: 'Datatypes', file: () => 'VT_Types.udt', text: tiaVtTypes,
+    hint: 'De datatypes typeVtcPool en typeVtcIo van de pool-DB en de interface-DB van dit project. Importeren na 01_VTC_Types.udt en vóór de DB\'s; na elke wijziging samen met de DB\'s opnieuw importeren.' },
   { key: 'iomap', section: 'tia', label: 'Koppel-FC', file: (p) => `${p.export.ioDb}Map.scl`, text: tiaIoMap,
     hint: 'Elke cyclus aanroepen, na VT_Client en vóór je eigen logica. Hoort bij de interface-DB van dezelfde export: altijd samen opnieuw importeren.' },
   { key: 'tc', section: 'tia', label: 'TC-pool', file: (p) => `${p.export.tcDb}.db`, text: tiaTcPool, show: (p) => p.implement.enabled,

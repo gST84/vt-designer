@@ -1,10 +1,11 @@
 // PLC interface for FB VT_Client (TIA Portal, isobus_project_bundle/vt_client):
-//   - DB "VT_Io": a named field per object (out: PLC → screen, in: screen → PLC) plus the
-//     tables VT_Client works on (sys);
+//   - TYPE "typeVtcIo" and DB "VT_Io" of that type: a named field per object (out: PLC → screen,
+//     in: screen → PLC) plus the tables VT_Client works on (sys); VT_Client takes the DB whole (io := "VT_Io");
 //   - FC "VT_IoMap": copies between the named fields and those tables (SCL cannot loop over
 //     the members of a struct, so this part is generated per project).
 import { TYPES, NONE } from '../iso/schema.js';
 import { APP_VERSION, blockTitle, generatedBy, plcName } from './common.js';
+import { tiaPoolType } from './tia.js';
 
 const INPUTS = [7, 8, 9, 10];
 
@@ -107,25 +108,17 @@ const describe = (f) => {
   return base;
 };
 
-// ---------- DB ----------
-export function tiaIoDb(p) {
+// ---------- data type and DB ----------
+
+/** The data type of the interface DB: TYPE "typeVtcIo" (fixed name: FB VT_Client takes it as io := "VT_Io"). */
+export function tiaIoType(p) {
   const db = p.export.ioDb || 'VT_Io';
-  const plan = ioPlan(p);
-  const { tables, fields } = plan;
+  const { tables, fields } = ioPlan(p);
   const L = [
-    '// =====================================================================',
-    `//  ${db} – PLC-interface van object pool "${p.name}" – ${generatedBy()}`,
-    `//  out: PLC → scherm (${fields.out.length}), in: scherm → PLC (${fields.in.length}; invoervelden kan de PLC ook schrijven).`,
-    `//  sys: tabellen voor FB VT_Client – niet zelf schrijven. Elke cyclus na VT_Client "${db}Map"() aanroepen.`,
-    '//  Niet met de hand aanpassen: opnieuw exporteren.',
-    '// =====================================================================',
-    `DATA_BLOCK "${db}"`,
-    blockTitle(`PLC-interface van "${p.name}"`),
-    "{ S7_Optimized_Access := 'TRUE' }",
+    'TYPE "typeVtcIo"',
     `VERSION : ${APP_VERSION}`,
-    'NON_RETAIN',
-    '   VAR ',
-    '      status : Struct',
+    '   STRUCT',
+    '      status : Struct   // gezet door VT_Client',
     '         ready : Bool;   // pool geladen, werkset actief',
     '         onScreen : Bool;   // onze werkset staat op de voorgrond',
     '         shownMask : UInt;   // masker dat de VT nu toont',
@@ -139,20 +132,58 @@ export function tiaIoDb(p) {
     L.push('      END_STRUCT;');
   }
   const size = (t) => Math.max(1, tables[t].length) - 1;
-  L.push('      sys : Struct   // intern voor VT_Client en ' + db + 'Map – niet zelf schrijven',
+  L.push(`      sys : Struct   // intern voor VT_Client en ${db}Map – niet zelf schrijven`,
     '         ctrl : "typeVtcCtrl";',
+    ...['num', 'str', 'flag', 'key'].map((t) => `         ${t}Count : DInt := ${tables[t].length};   // gebruikte plaatsen in ${t}`),
     `         num : Array[0..${size('num')}] of "typeVtcNum";`,
     `         str : Array[0..${size('str')}] of "typeVtcStr";`,
     `         flag : Array[0..${size('flag')}] of "typeVtcFlag";`,
     `         key : Array[0..${size('key')}] of "typeVtcKey";`,
     '      END_STRUCT;',
-    '   END_VAR',
+    '   END_STRUCT;',
     '',
+    'END_TYPE',
+    '');
+  return L.join('\n');
+}
+
+/** VT_Types.udt: the data types of the pool DB and the interface DB of this project, for VT_Client. */
+export function tiaVtTypes(p) {
+  return [
+    '// =====================================================================',
+    `//  VT_Types – datatypes van "${p.export.tiaDb}" en "${p.export.ioDb}" (object pool "${p.name}") – ${generatedBy()}`,
+    '//  Importeren na 01_VTC_Types.udt en vóór de DB\'s. VT_Client gebruikt ze als pool := "' + p.export.tiaDb + '", io := "' + p.export.ioDb + '".',
+    '//  Ze veranderen met het project: na elke wijziging in de designer samen met de DB\'s opnieuw importeren.',
+    '//  Niet met de hand aanpassen: opnieuw exporteren.',
+    '// =====================================================================',
+    '',
+    tiaPoolType(p),
+    tiaIoType(p),
+  ].join('\n');
+}
+
+export function tiaIoDb(p) {
+  const db = p.export.ioDb || 'VT_Io';
+  const plan = ioPlan(p);
+  const { tables, fields } = plan;
+  const L = [
+    '// =====================================================================',
+    `//  ${db} – PLC-interface van object pool "${p.name}" – ${generatedBy()}`,
+    `//  out: PLC → scherm (${fields.out.length}), in: scherm → PLC (${fields.in.length}; invoervelden kan de PLC ook schrijven).`,
+    `//  DB van het datatype "typeVtcIo" (VT_Types.udt). Aan VT_Client: io := "${db}"; daarna elke cyclus "${db}Map"().`,
+    '//  sys: tabellen voor VT_Client – niet zelf schrijven. Niet met de hand aanpassen: opnieuw exporteren.',
+    '// =====================================================================',
+    `DATA_BLOCK "${db}"`,
+    blockTitle(`PLC-interface van "${p.name}"`),
+    "{ S7_Optimized_Access := 'TRUE' }",
+    `VERSION : ${APP_VERSION}`,
+    'NON_RETAIN',
+    '"typeVtcIo"',
     '',
     'BEGIN',
     `   activeMask := ${plan.mask};`,
     `   sys.ctrl.wsId := ${plan.ws ? plan.ws.id : 0};`,
-    `   sys.ctrl.mask := ${plan.mask};`);
+    `   sys.ctrl.mask := ${plan.mask};`];
   for (const dir of ['out', 'in']) {
     for (const f of fields[dir]) if (f.k.table !== 'key') L.push(`   ${dir}.${f.name} := ${plcVal(f, p)};`);
   }
@@ -181,6 +212,7 @@ export function tiaIoMap(p) {
   const L = [
     '// =====================================================================',
     `//  ${db}Map – koppelt ${db}.out/.in aan de tabellen van VT_Client – ${generatedBy()}`,
+    '//  status en activeMask doet VT_Client zelf.',
     `//  Elke cyclus aanroepen, na "VT_Client_DB"(...) en vóór je eigen logica. Niet met de hand aanpassen.`,
     '// =====================================================================',
     `FUNCTION "${db}Map" : Void`,
@@ -190,16 +222,6 @@ export function tiaIoMap(p) {
     `//${p.name}: ${generatedBy()}. Hoort bij ${db} van dezelfde export.`,
     '',
     'BEGIN',
-    '\tREGION Status en masker',
-    `\t    ${D}.status.ready := ${D}.sys.ctrl.ready;`,
-    `\t    ${D}.status.onScreen := ${D}.sys.ctrl.onScreen;`,
-    `\t    ${D}.status.shownMask := ${D}.sys.ctrl.shownMask;`,
-    `\t    IF ${D}.activeMask <> ${D}.sys.ctrl.mask THEN`,
-    `\t        ${D}.sys.ctrl.mask := ${D}.activeMask;`,
-    `\t        ${D}.sys.ctrl.maskDirty := TRUE;`,
-    '\t    END_IF;',
-    '\tEND_REGION',
-    '',
     '\tREGION PLC → scherm',
   ];
   const toSys = { UDInt: (x) => x, UInt: (x) => `UINT_TO_UDINT(${x})`, USInt: (x) => `USINT_TO_UDINT(${x})` };

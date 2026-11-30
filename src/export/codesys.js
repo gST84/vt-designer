@@ -5,7 +5,7 @@ import { TYPES } from '../iso/schema.js';
 import { APP, APP_VERSION, buildExport, generatedBy, h2, plcName, summary } from './common.js';
 import { parseType, parseValue, parseStObjects, stText, translateScl } from './scl2st.js';
 import { tiaSource } from './tia.js';
-import { tiaIoDb, tiaIoMap } from './io.js';
+import { tiaIoDb, tiaIoMap, tiaVtTypes } from './io.js';
 import { tiaTcPool } from './tcpool.js';
 import { tiaTcIo, tiaTcIoMap } from './tcio.js';
 
@@ -275,11 +275,12 @@ const gvlData = (o) => [
 
 // ---------- the CODESYS package ----------
 
-/** The designer's own exports for the project, translated: VT_Pool, VT_Io, VT_IoMap (and the TC parts). */
+/** The designer's own exports for the project, translated: VT_Types, VT_Pool, VT_Io, VT_IoMap (and the TC parts). */
 export function codesysProjectObjects(p) {
-  const sources = [tiaSource(p), tiaIoDb(p), tiaIoMap(p)];
+  const sources = [tiaVtTypes(p), tiaSource(p), tiaIoDb(p), tiaIoMap(p)];
   if (p.implement?.enabled) sources.push(tiaTcPool(p), tiaTcIo(p), tiaTcIoMap(p));
-  return order(inFolder([FOLDER, p.name || 'Project'], sources.flatMap((s) => translateScl(s, APP_VERSION))));
+  const known = new Map(); // the data types first: the DBs of those types take their start values from them
+  return order(inFolder([FOLDER, p.name || 'Project'], sources.flatMap((s) => translateScl(s, APP_VERSION, known))));
 }
 
 /** Top folder of the import in CODESYS; below it CAN, VT_Client, TC_Client, TractorDecode and the project. */
