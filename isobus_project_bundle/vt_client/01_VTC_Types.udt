@@ -1,7 +1,8 @@
 // =====================================================================
-//  VT_Client-datatypes versie 0.5 (2026-11-30), horen bij VT_Client 0.12
+//  VT_Client-datatypes versie 0.6 (2026-11-30), horen bij VT_Client 0.13
 //  VT_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeVtc…), zodat dit naast vt_test_project in hetzelfde project kan staan.
+//  Versie 0.6 – 2026-11-30 – typeVtcDiag: vtResearches.
 //  Versie 0.5 – 2026-11-30 – rxOverflows en rxFilterInvalid weer weg (niet beschikbaar in LCan).
 //  Versie 0.4 – 2026-11-30 – typeVtcDiag: rxOverflows, rxFilterInvalid (uitgangen van de receive-FB).
 //  Versie 0.3 – 2026-11-30 – typeVtcDiag: tellers voor VT Status, CTS, frames buiten het filter, VT kwijt,
@@ -104,7 +105,7 @@ VERSION : 0.1
 END_TYPE
 
 TYPE "typeVtcDiag"
-VERSION : 0.5
+VERSION : 0.6
    STRUCT
       stateText : String[40];   // leesbare toestand
       vtSeen : Bool;   // VT Status ontvangen
@@ -149,6 +150,7 @@ VERSION : 0.5
       tpAbortsSent : UDInt;   // TP-aborts die wij stuurden
       restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
       lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
+      vtResearches : UDInt;   // keren dat opnieuw naar de VT gezocht werd (geen VT Status meer van het gevonden adres)
    END_STRUCT;
 
 END_TYPE
