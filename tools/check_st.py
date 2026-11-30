@@ -3,8 +3,7 @@ src/export/scl2st.js (stText) and, optionally, the PLCopen XML of the same packa
 
   - no SCL left: #name, "name", REGION, SHL(IN := …), LOWER_BOUND(ARR := …), TIME_TCK, Char conversions, HW_IO;
   - blocks balanced (IF, CASE, FOR, WHILE, REPEAT);
-  - every name used in the code is declared (locals, GVLs and the variables of a GVL without qualified_only, POUs,
-    types, standard functions, CL2/CAA/CL2I);
+  - every name used in the code is declared (locals, GVLs, POUs, types, standard functions, CL2/CAA/CL2I);
   - every type used in a declaration exists; no declared name that is a CODESYS keyword (ST, SUB, …);
   - text literals not longer than the STRING(n) of the member they are assigned to;
   - the XML is well-formed and holds the same objects, each POU with its code and plain-text declaration;
@@ -176,12 +175,9 @@ def check(st_file, xml_file=None):
     duts = {n: decl_vars(d) for k, n, d, _ in objs if k == 'DUT'}
     gvls = {n for k, n, *_ in objs if k == 'GVL'}
     gvl_vars = {n: decl_vars(d) for k, n, d, _ in objs if k == 'GVL'}
-    # a GVL without {attribute 'qualified_only'} (a TIA DB of a data type): its variables are global names
-    unqualified = {m.group(1): m.group(2) for k, n, d, _ in objs if k == 'GVL' and 'qualified_only' not in d
-                   for m in re.finditer(r'^\s*([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*(?::=|;)', strip(d), re.M)}
     pou_params = {n.upper(): params(d) for k, n, d, _ in objs if k == 'POU'}
     functions = {n for k, n, d, _ in objs if k == 'POU' and re.match(r'(?i)\s*FUNCTION\b(?!_BLOCK)', strip(d))}
-    known = {x.upper() for x in pous | set(duts) | gvls | NAMESPACES | set(unqualified)}
+    known = {x.upper() for x in pous | set(duts) | gvls | NAMESPACES}
     for kind, name, decl, impl in objs:
         code_decl = strip(decl)
         for what, rx in [('#naam', r'(^|[^0-9A-Za-z_])#[A-Za-z_]'), ('"naam"', r'"'), ('REGION', r'\bREGION\b'),
@@ -218,7 +214,7 @@ def check(st_file, xml_file=None):
             for a in named_args(code, callee):
                 if a.upper() not in pou_params[pou.upper()]:
                     errors.append(f'{name}: {callee}(… {a} …): {pou} heeft geen parameter {a}')
-        for x in string_indexes(code, unqualified | local, gvl_vars, duts):
+        for x in string_indexes(code, local, gvl_vars, duts):
             errors.append(f'{name}: index op de STRING {x} (CODESYS gaf telkens het eerste teken): Strg_Byte(ADR(…), i) of een pointer')
         for m in re.finditer(r'(?i)\b(?:L?T|L?TIME)#[0-9A-Za-z.]*_[0-9A-Za-z_.]*', code):
             errors.append(f'{name}: TIME-literal met _ ({m.group(0)}): CODESYS weigert dat')

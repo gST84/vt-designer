@@ -11,7 +11,7 @@ en `ISO_TractorDecode_CL2.st`.
 | `VT_Client`, `TC_Client` en hun datatypes | vertaald uit `vt_client/` en `tc_client/` |
 | `ISO_TractorDecode`, zijn functies en de datatypes `typeIso…` | vertaald uit `tia_isobus_decoder/` |
 | `ISO_TractorDecode_CL2.st` | vast (dit pakket): leest de frames voor `ISO_TractorDecode` met **CAA CanL2** |
-| `typeVtcPool`, `typeVtcIo`, `VT_Pool`, `VT_Io`, `VT_IoMap` (en `TC_Pool`, `TC_Io`, `TC_IoMap`) | VT Designer, vertaald uit dezelfde export als voor TIA |
+| `VT_Pool`, `VT_Io`, `VT_IoMap` (en `TC_Pool`, `TC_Io`, `TC_IoMap`) | VT Designer, vertaald uit dezelfde export als voor TIA |
 
 ## Exporteren (VT Designer › Exporteren › CODESYS)
 
@@ -21,12 +21,9 @@ en `ISO_TractorDecode_CL2.st`.
 | Pool en interface | `<project>_CODESYS_project.xml` | enkel wat bij het ontwerp hoort; na een wijziging van het ontwerp opnieuw importeren |
 | Alles als ST-tekst | `<project>_CODESYS_st.zip` | dezelfde objecten als tekst, als de XML-import niet lukt |
 
-De namen (`VT_Pool`, `VT_Io`, …) zijn dezelfde als in TIA en stel je in bij het exporteren. `VT_Pool` en `VT_Io`
-zijn in TIA DB's van een datatype (`typeVtcPool`, `typeVtcIo`); in CODESYS worden het globale variabelen van dat type
-in de lijsten `GVL_VT_Pool` en `GVL_VT_Io`. Zo geef je ze in hun geheel aan VT_Client (`pool := VT_Pool`) en werk je
-met `VT_Io.out.Snelheid`, zoals in TIA. Een `Struct` in zo'n datatype wordt een datatype `<type>_<naam>`
-(bv. `typeVtcIo_out`). De andere DB's (`TC_Pool`, `TC_Io`) worden een globale variabelenlijst met
-`{attribute 'qualified_only'}`; een `Struct` daarin wordt `<DB>_<naam>` (bv. `TC_Io_par`).
+De namen (`VT_Pool`, `VT_Io`, …) zijn dezelfde als in TIA en stel je in bij het exporteren. Een DB wordt een
+globale variabelenlijst met `{attribute 'qualified_only'}` (dus `VT_Io.out.Snelheid`, zoals in TIA); een `Struct` in
+een DB wordt een datatype `<DB>_<naam>` (bv. `VT_Io_out`).
 
 ## Importeren
 
@@ -60,7 +57,9 @@ END_VAR
 // keren per cyclus aan. 10× bij een cyclus van 10 ms haalt ongeveer de snelheid van de S7-testbank.
 FOR i := 1 TO 10 DO
     vt(enable := TRUE, myAddress := 16#90, vtAddress := 16#FF, canNet := 0, rxProxyIndex := 2,
-       pool := VT_Pool, io := VT_Io);
+       poolSize := VT_Pool.size, chunkCount := VT_Pool.chunkCount,
+       pool := VT_Pool.data, chunkStart := VT_Pool.chunkStart, chunkLength := VT_Pool.chunkLength,
+       num := VT_Io.sys.num, str := VT_Io.sys.str, flag := VT_Io.sys.flag, key := VT_Io.sys.key, ctrl := VT_Io.sys.ctrl);
     tc(enable := vt.running, myAddress := 16#90, tcAddress := 16#FF, canNet := 0, rxProxyIndex := 4,
        info := TC_Pool.info, sectionCount := TC_Io.par.sectionCount, autoLayout := TC_Io.par.autoLayout,
        pool := TC_Pool.data, objStart := TC_Pool.objStart, objLength := TC_Pool.objLength, objSection := TC_Pool.objSection,

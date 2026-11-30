@@ -6,11 +6,11 @@ import { b64enc, pictureRaw, pixelsFromRaw, b64dec } from './iso/picture.js';
 import { COMMANDS, decodeCommand, encodeCommand, defaultsFor, splitCommands, joinCommands } from './iso/macros.js';
 import { addObject, newProject, normalizeProject, projectFromObjects, renumber, deleteObject } from './model.js';
 import { validate } from './iso/validate.js';
-import { tiaSource, tiaPoolType } from './export/tia.js';
+import { tiaSource } from './export/tia.js';
 import { codesysGvl, codesysXml, codesysProjectObjects, plcopenXml, objectId } from './export/codesys.js';
 import { translateScl, parseValue, valueText, parseStObjects, stText, mask } from './export/scl2st.js';
 import { listing } from './export/listing.js';
-import { ioPlan, tiaIoDb, tiaIoMap, tiaIoType, tiaVtTypes, inIo } from './export/io.js';
+import { ioPlan, tiaIoDb, tiaIoMap, inIo } from './export/io.js';
 import { zip, crc32, utf8 } from './zip.js';
 import { renderRoot } from './render.js';
 import { encodeObject as ddopObject, parseDdop, checkDdop } from './tc/ddop.js';
@@ -223,15 +223,12 @@ export function runTests(log = (s) => console.log(s)) {
     && bp.chunks.reduce((s, c) => s + c.length, 0) === bp.bytes.length);
 
   // 8. exporters
-  const tia = tiaSource(p), tiaT = tiaPoolType(p);
-  check('TIA: DB van het type typeVtcPool met data', tia.includes('DATA_BLOCK "VT_Pool"') && tia.includes('\n"typeVtcPool"\n') && !/\bVAR\b/.test(tia)
-    && tiaT.includes('TYPE "typeVtcPool"') && tiaT.includes('data : Array[0..118] of Byte;') && tia.includes('data[118] := 16#00;'));
-  check('TIA: ID-constante', /Hoofdtekst : UInt := 11000;/.test(tiaT));
-  check('TIA: velden voor VT_Client', ['size : UDInt;', 'chunkCount : UInt;', 'chunkStart : Array[0..0] of UDInt;', 'chunkLength : Array[0..0] of UInt;'].every((t) => tiaT.includes(t))
-    && tia.includes('chunkStart[0] := 0; chunkLength[0] := 119;'));
+  const tia = tiaSource(p);
+  check('TIA: DB-bron met data-array', tia.includes('DATA_BLOCK "VT_Pool"') && tia.includes('data : Array[0..118] of Byte;') && tia.includes('data[118] := 16#00;'));
+  check('TIA: ID-constante', /Hoofdtekst : UInt := 11000;/.test(tia));
+  check('TIA: velden voor VT_TestClient', ['size : UDInt;', 'chunkCount : UInt;', 'chunkStart : Array[0..0] of UDInt;', 'chunkLength : Array[0..0] of UInt;', 'chunkStart[0] := 0; chunkLength[0] := 119;'].every((t) => tia.includes(t)));
   const bigTia = tiaSource(big);
-  check('TIA: meerdere delen', bigTia.includes(`chunkCount := ${bp.chunks.length};`) && tiaPoolType(big).includes(`chunkStart : Array[0..${bp.chunks.length - 1}] of UDInt;`));
-  check('TIA: VT_Types met beide types', /TYPE "typeVtcPool"[\s\S]*END_TYPE[\s\S]*TYPE "typeVtcIo"[\s\S]*END_TYPE/.test(tiaVtTypes(p)));
+  check('TIA: meerdere delen', bigTia.includes(`chunkCount := ${bp.chunks.length};`) && bigTia.includes(`chunkStart : Array[0..${bp.chunks.length - 1}] of UDInt;`));
   const gvl = codesysGvl(p);
   check('CODESYS: GVL met array', gvl.includes('Pool : ARRAY[0..118] OF BYTE := [') && gvl.includes('ID_Hoofdtekst : UINT := 11000;'));
   const xml = codesysXml(p);
@@ -248,7 +245,7 @@ export function runTests(log = (s) => console.log(s)) {
   const outStrWithVar = Object.values(all.objects).find((o) => o.type === 11 && o.variableReference !== 0xffff);
   check('interface: tekst met variabele krijgt geen eigen veld', !inIo(all, outStrWithVar));
   for (const [name, proj] of [['nieuw project', p], ['testproject', all], ['leeg', (() => { const e = newProject(); delete e.objects[11000]; delete e.objects[11001]; e.objects[0].children = []; e.objects[1000].children = []; return e; })()]]) {
-    const db = tiaIoType(proj), fc = tiaIoMap(proj);
+    const db = tiaIoDb(proj), fc = tiaIoMap(proj);
     const declared = new Set();
     let section = null;
     for (const line of db.split('\n')) {
@@ -261,9 +258,6 @@ export function runTests(log = (s) => console.log(s)) {
     const missing = used.filter((u) => !declared.has(u));
     check(`interface ${name}: FC gebruikt enkel velden uit de DB`, missing.length === 0, missing.join(', '));
     check(`interface ${name}: geen lege arrays of structs`, !/Array\[0\.\.-1\]/.test(db) && /none : Bool|: /.test(db));
-    const plan = ioPlan(proj);
-    check(`interface ${name}: aantallen voor VT_Client`, ['num', 'str', 'flag', 'key'].every((t) => db.includes(`${t}Count : DInt := ${plan.tables[t].length};`)));
-    check(`interface ${name}: DB van het type typeVtcIo`, tiaIoDb(proj).includes('\n"typeVtcIo"\n') && !/\bVAR\b/.test(tiaIoDb(proj)));
     const opens = (fc.match(/\bIF\b/g) || []).length - (fc.match(/\bEND_IF\b/g) || []).length;
     check(`interface ${name}: IF/END_IF in balans`, opens === 0);
   }
@@ -430,19 +424,15 @@ export function runTests(log = (s) => console.log(s)) {
   const csObjs = codesysProjectObjects(pcs);
   const csGvl = (n) => csObjs.find((o) => o.kind === 'gvl' && o.name === n);
   const csPool = buildExport(pcs);
-  check('CODESYS: GVLs VT_Pool, VT_Io, TC_Pool, TC_Io and the functions', ['GVL_VT_Pool', 'GVL_VT_Io', 'TC_Pool', 'TC_Io'].every((n) => csGvl(n))
+  check('CODESYS: GVLs VT_Pool, VT_Io, TC_Pool, TC_Io and the functions', ['VT_Pool', 'VT_Io', 'TC_Pool', 'TC_Io'].every((n) => csGvl(n))
     && ['VT_IoMap', 'TC_IoMap'].every((n) => csObjs.some((o) => o.kind === 'pou' && o.name === n && o.ret === 'BOOL')));
-  const poolVar = csGvl('GVL_VT_Pool').vars[0];
-  const poolData = poolVar.init.members.find((m) => m.name === 'data').value;
-  check('CODESYS: VT_Pool : typeVtcPool, data with every byte as start value', poolVar.name === 'VT_Pool' && poolVar.type === 'typeVtcPool'
-    && poolData.items.length === csPool.size
-    && csObjs.find((o) => o.kind === 'dut' && o.name === 'typeVtcPool').fields.find((f) => f.name === 'data').type === `ARRAY[0..${csPool.size - 1}] OF BYTE`);
-  const ioVar = csGvl('GVL_VT_Io').vars[0];
-  const ioSys = ioVar.init.members.find((m) => m.name === 'sys');
+  const poolData = csGvl('VT_Pool').vars.find((v) => v.name === 'data');
+  check('CODESYS: VT_Pool.data with every byte as start value', poolData.type === `ARRAY[0..${csPool.size - 1}] OF BYTE` && poolData.init.items.length === csPool.size);
+  const ioSys = csGvl('VT_Io').vars.find((v) => v.name === 'sys');
   const plan = ioPlan(pcs);
-  check('CODESYS: VT_Io.sys tables initialised per object', ioVar.type === 'typeVtcIo'
-    && ['num', 'str', 'flag', 'key'].every((t) => (ioSys.value.members.find((m) => m.name === t)?.value.items.length ?? 0) === Math.max(1, plan.tables[t].length)));
-  check('CODESYS: a DUT per inline Struct', ['typeVtcIo_status', 'typeVtcIo_out', 'typeVtcIo_in', 'typeVtcIo_sys', 'typeVtcPool_id', 'TC_Io_par', 'TC_Io_sys'].every((n) => csObjs.some((o) => o.kind === 'dut' && o.name === n)));
+  check('CODESYS: VT_Io.sys tables initialised per object', ioSys.type === 'VT_Io_sys'
+    && ['num', 'str', 'flag', 'key'].every((t) => (ioSys.init.members.find((m) => m.name === t)?.value.items.length ?? 0) === Math.max(1, plan.tables[t].length)));
+  check('CODESYS: a DUT per inline Struct', ['VT_Io_status', 'VT_Io_out', 'VT_Io_in', 'VT_Io_sys', 'VT_Pool_id', 'TC_Io_par', 'TC_Io_sys'].every((n) => csObjs.some((o) => o.kind === 'dut' && o.name === n)));
   check('CODESYS: TC_Pool.info as struct initialisation', /info : typeTcPoolInfo := \(size := \d+, maxSections := 8,/.test(csGvl('TC_Pool').decl));
   check('CODESYS: no SCL left in the project objects', csObjs.every((o) => !/(^|[^0-9A-Za-z_])#[A-Za-z_]|"[A-Za-z_]|\bREGION\b|IN :=/.test(mask(o.decl + (o.impl || '')).text)));
   const round = parseStObjects(stText(csObjs));

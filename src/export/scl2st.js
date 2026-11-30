@@ -350,21 +350,9 @@ function bodyText(lines, renames) {
 
 const NOTE = (ver) => `// CODESYS-vertaling van de TIA-bron door VT Designer ${ver}; niet met de hand aanpassen, opnieuw vertalen.`;
 
-/** A UDT file → DUTs; an inline Struct in it gets a DUT of its own (<type>_<field>). `known`: name → fields. */
-function translateType(b, ver, known) {
+/** A UDT file → DUTs. */
+function translateType(b, ver) {
   const { version } = headerInfo(b.lines);
-  const open = b.lines.findIndex((l) => /^\s*STRUCT\s*$/i.test(l));
-  let close = -1;
-  b.lines.forEach((l, i) => { if (/^\s*END_STRUCT\s*;/i.test(l)) close = i; });
-  const tree = open >= 0 && close > open ? dbFields(['VAR', ...b.lines.slice(open + 1, close), 'END_VAR']) : [];
-  if (known) known.set(b.name, tree);
-  if (tree.some((f) => f.struct)) {
-    const duts = [];
-    const fields = tree.map((f) => (f.struct ? { name: f.name, type: structDuts(b.name, [f.name], f.struct, ver, b.name, duts), init: null, comment: f.comment } : f));
-    const text = fields.map((f) => `\t${f.name} : ${f.type}${f.init !== null ? ' := ' + f.init : ''};${f.comment ? '\t// ' + f.comment : ''}`);
-    const decl = [`TYPE ${b.name} :`, 'STRUCT', `\t// versie ${version || '-'}; ${NOTE(ver).slice(3)}`, ...text, 'END_STRUCT', 'END_TYPE'].join('\n') + '\n';
-    return [...duts, { kind: 'dut', name: b.name, fields, decl }];
-  }
   const body = b.lines.filter((l) => !HEADER_KEYS.test(l) && !/^\s*(END_)?STRUCT\b/i.test(l));
   const fields = [];
   const text = [];
@@ -481,15 +469,14 @@ function dbAssignments(lines) {
 const defaultOf = (t) => (t.kind === 'string' ? "''" : t.kind === 'base' ? (t.name === 'BOOL' ? 'FALSE' : t.name === 'TIME' ? 'T#0MS' : /REAL/.test(t.name) ? '0.0' : '0') : null);
 
 /** Value tree (from assignments) → initial value for a variable of type `t` (fields: inline struct). */
-function initOf(node, t, fields, where, known) {
+function initOf(node, t, fields, where) {
   if (node === undefined) return null;
   if (typeof node === 'string') return { kind: 'simple', text: node };
-  if (!fields && t && t.kind === 'derived' && known?.has(t.name)) fields = known.get(t.name);
   if (fields || (t && t.kind === 'derived')) {
     const members = [];
     for (const [name, sub] of Object.entries(node.members || {})) {
       const f = fields?.find((x) => x.name === name);
-      const v = initOf(sub, f ? (f.struct ? null : parseType(stType(f.type))) : null, f?.struct, `${where}.${name}`, known);
+      const v = initOf(sub, f ? (f.struct ? null : parseType(f.type)) : null, f?.struct, `${where}.${name}`);
       if (v) members.push({ name, value: v });
     }
     return members.length ? { kind: 'struct', members } : null;
@@ -505,7 +492,7 @@ function initOf(node, t, fields, where, known) {
         const d = defaultOf(t.of);
         if (d === null) throw new Error(`${where}[${k}]: geen startwaarde (gat in een array van structs)`);
         items.push({ rep: 1, value: { kind: 'simple', text: d } });
-      } else items.push({ rep: 1, value: initOf(sub, t.of, null, `${where}[${k}]`, known) || { kind: 'simple', text: defaultOf(t.of) ?? '0' } });
+      } else items.push({ rep: 1, value: initOf(sub, t.of, null, `${where}[${k}]`) || { kind: 'simple', text: defaultOf(t.of) ?? '0' } });
     }
     if (idx[idx.length - 1] > hi) throw new Error(`${where}: index ${idx[idx.length - 1]} buiten [${lo}..${hi}]`);
     return { kind: 'array', items };
@@ -513,37 +500,12 @@ function initOf(node, t, fields, where, known) {
   throw new Error(`${where}: startwaarde voor een ${t?.kind ?? 'onbekend'} type niet begrepen`);
 }
 
-/** An inline Struct → a DUT <prefix>_<path> (and one per Struct in it), pushed to `duts`; returns its name. */
-function structDuts(prefix, path, flds, ver, owner, duts) {
-  const name = `${prefix}_${path.join('_')}`;
-  const lines = [];
-  const vars = [];
-  for (const f of flds) {
-    if (f.struct) {
-      const sub = structDuts(prefix, [...path, f.name], f.struct, ver, owner, duts);
-      vars.push({ name: f.name, type: sub, init: null, comment: f.comment });
-      lines.push(`\t${f.name} : ${sub};${f.comment ? '\t// ' + f.comment : ''}`);
-    } else {
-      vars.push(f);
-      lines.push(`\t${f.name} : ${f.type}${f.init !== null ? ' := ' + f.init : ''};${f.comment ? '\t// ' + f.comment : ''}`);
-    }
-  }
-  duts.push({ kind: 'dut', name, fields: vars, decl: [`TYPE ${name} :`, 'STRUCT', `\t// deel van ${owner}; ${NOTE(ver).slice(3)}`, ...lines, 'END_STRUCT', 'END_TYPE'].join('\n') + '\n' });
-  return name;
-}
-
-/**
- * A DB → DUTs (one per inline Struct) and a GVL with the start values as initialisations. A DB of a data type
- * (DATA_BLOCK "VT_Pool" … "typeVtcPool") becomes a GVL GVL_<name> holding one variable <name> of that type, so the
- * code can use it whole (pool := VT_Pool) and by member (VT_Pool.id.x), as in TIA.
- */
-function translateDb(b, ver, fileLead, known) {
+/** A DB → DUTs (one per inline Struct) and a GVL with the start values as initialisations. */
+function translateDb(b, ver, fileLead) {
   const { title } = headerInfo(b.lines);
   const begin = b.lines.findIndex((l) => /^\s*BEGIN\s*$/i.test(l));
-  const head = begin < 0 ? b.lines : b.lines.slice(0, begin);
-  const fields = dbFields(head);
+  const fields = dbFields(begin < 0 ? b.lines : b.lines.slice(0, begin));
   const assigns = begin < 0 ? [] : dbAssignments(b.lines.slice(begin + 1));
-  const typed = head.map((l) => /^\s*"([A-Za-z_]\w*)"\s*$/.exec(l)).find(Boolean);
   // value tree
   const tree = { members: {} };
   for (const a of assigns) {
@@ -557,25 +519,29 @@ function translateDb(b, ver, fileLead, known) {
       else node = node[key][id] = node[key][id] || {};
     });
   }
-  if (typed) {
-    const type = typed[1];
-    const init = initOf(tree, parseType(type), null, b.name, known);
-    const decl = [
-      ...fileLead.map((l) => l.trimEnd()).filter((l) => l),
-      ...(title ? [`// ${title}`] : []),
-      NOTE(ver),
-      'VAR_GLOBAL',
-      `\t${b.name} : ${type}${init ? ' := ' + valueText(init) : ''};`,
-      'END_VAR',
-    ].join('\n') + '\n';
-    return [{ kind: 'gvl', name: `GVL_${b.name}`, vars: [{ name: b.name, type, init, comment: title }], decl, attrs: [] }];
-  }
   const duts = [];
+  const dutFor = (path, flds) => {
+    const name = `${b.name}_${path.join('_')}`;
+    const lines = [];
+    const vars = [];
+    for (const f of flds) {
+      if (f.struct) {
+        const sub = dutFor([...path, f.name], f.struct);
+        vars.push({ name: f.name, type: sub, init: null, comment: f.comment });
+        lines.push(`\t${f.name} : ${sub};${f.comment ? '\t// ' + f.comment : ''}`);
+      } else {
+        vars.push(f);
+        lines.push(`\t${f.name} : ${f.type}${f.init !== null ? ' := ' + f.init : ''};${f.comment ? '\t// ' + f.comment : ''}`);
+      }
+    }
+    duts.push({ kind: 'dut', name, fields: vars, decl: [`TYPE ${name} :`, 'STRUCT', `\t// deel van ${b.name}; ${NOTE(ver).slice(3)}`, ...lines, 'END_STRUCT', 'END_TYPE'].join('\n') + '\n' });
+    return name;
+  };
   const vars = [];
   const text = [];
   for (const f of fields) {
-    const type = f.struct ? structDuts(b.name, [f.name], f.struct, ver, b.name, duts) : f.type;
-    let init = initOf(tree.members[f.name], f.struct ? null : parseType(type), f.struct, f.name, known);
+    const type = f.struct ? dutFor([f.name], f.struct) : f.type;
+    let init = initOf(tree.members[f.name], f.struct ? null : parseType(type), f.struct, f.name);
     if (!init && f.init !== null && !f.struct) init = parseValue(f.init);
     vars.push({ name: f.name, type, init, comment: f.comment });
     text.push(`\t${f.name} : ${type}${init ? ' := ' + valueText(init) : ''};${f.comment ? '\t// ' + f.comment : ''}`);
@@ -594,10 +560,9 @@ function translateDb(b, ver, fileLead, known) {
 
 /**
  * Translates one SCL / UDT / DB source file into CODESYS objects.
- * `ver`: the designer version written into every object. `known`: the data types translated so far (name → fields),
- * for the start values of a DB of a data type; translate the types first with the same map.
+ * `ver`: the designer version written into every object.
  */
-export function translateScl(src, ver = '', known = new Map()) {
+export function translateScl(src, ver = '') {
   const blocks = splitBlocks(canLayer(src));
   // the comment at the top of the file (changelog) goes to the main block: the FB, else the first block
   const fileLead = (blocks[0]?.lead || []).filter((l) => /^\s*\/\//.test(l) && !/^\s*\/\/\s*=+\s*$/.test(l));
@@ -605,8 +570,8 @@ export function translateScl(src, ver = '', known = new Map()) {
   const out = [];
   blocks.forEach((b, i) => {
     const lead = i === main ? fileLead : [];
-    if (b.kind === 'TYPE') out.push(...[translateType(b, ver, known)].flat());
-    else if (b.kind === 'DATA_BLOCK') out.push(...translateDb(b, ver, lead, known));
+    if (b.kind === 'TYPE') out.push(translateType(b, ver));
+    else if (b.kind === 'DATA_BLOCK') out.push(...translateDb(b, ver, lead));
     else out.push(translatePou(b, ver, lead));
   });
   // calls to a function of this file whose parameters were renamed (FB instances are not called by type name)
