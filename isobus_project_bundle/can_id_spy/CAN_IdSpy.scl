@@ -1,25 +1,34 @@
 // =====================================================================
-//  CAN_IdSpy versie 0.1 (2026-11-30)
+//  CAN_IdSpy versie 0.2 (2026-11-30)
 //  Testblok: leest een receive proxy van de ET 200SP CM CAN en houdt bij welke CAN-ID's
-//  binnenkomen, met per ID een teller. Zet zelf GEEN filter: zo zie je wat het filter uit de
-//  hardwareconfiguratie van die proxy doorlaat. Niet samen met VT_Client op dezelfde proxy gebruiken.
+//  binnenkomen, met per ID een teller. Met filterId1..4 = 0 zet hij geen filter (je ziet wat de
+//  hardwareconfiguratie doorlaat); anders zet hij bij elke stijgende flank van enable of clear
+//  die ID's als filter (LCan_SetTransparentFilter), 16#FFFF_FFFF = alles. Niet samen met VT_Client op dezelfde proxy gebruiken.
 //  Vereist: Siemens-bibliotheek LCan.
+//  Versie 0.2 – 2026-11-30 – filterId1..4: zelf een filter zetten om het filter van de proxy te testen.
 //  Versie 0.1 – 2026-11-30 – eerste versie.
 // =====================================================================
 
 FUNCTION_BLOCK "CAN_IdSpy"
-TITLE = 'Toont de CAN-ID''s die een receive proxy binnenkrijgt - can_id_spy 0.1'
+TITLE = 'Toont de CAN-ID''s die een receive proxy binnenkrijgt - can_id_spy 0.2'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.1
-//can_id_spy versie 0.1 (2026-11-30)
+VERSION : 0.2
+//can_id_spy versie 0.2 (2026-11-30)
 //Elke cyclus aanroepen. enable = TRUE: ontvangen; clear (flank): tabel en tellers wissen.
    VAR_INPUT
       enable : Bool;   // TRUE = ontvangen
       clear : Bool;   // stijgende flank: tabel en tellers wissen
       ignoreFilter : Bool;   // TRUE = ook het filter van de proxy negeren (alles ontvangen)
       canStatus : Byte;   // statusbyte van de CM CAN
+      hwIdCmCan : HW_IO;   // hardware-ID van de CM CAN (systeemconstante), voor het filter
+      rxProxyIndex : Byte := 3;   // nummer van de receive proxy (zoals in de proxytabel)
+      filterId1 : DWord;   // te ontvangen ID's; 0 = niet gebruikt; alle vier 0 = geen filter zetten
+      filterId2 : DWord;
+      filterId3 : DWord;
+      filterId4 : DWord;
+      filterIdFormat : USInt := 2;   // 0 = 11 en 29 bit, 1 = enkel 11 bit, 2 = enkel 29 bit
    END_VAR
 
    VAR_OUTPUT
@@ -29,6 +38,9 @@ VERSION : 0.1
       lastId : DWord;   // laatst ontvangen ID
       lastData : Array[0..7] of Byte;
       rcvStatus : Word;
+      filterSet : Bool;   // filter gezet zonder fout
+      filterStatus : Word;   // status van LCan_SetTransparentFilter (16#0000 = OK)
+      filterCount : USInt;   // aantal gezette filterregels
    END_VAR
 
    VAR_IN_OUT
@@ -38,6 +50,11 @@ VERSION : 0.1
 
    VAR
       rcv : "LCan_RcvTransparentMessage";
+      setFilter : "LCan_SetTransparentFilter";
+      filters : Array[0..15] of "LCan_typeTransparentFilter";
+      filterExec : Bool;
+      enableOld : Bool;
+      rcvOn : Bool;   // ontvangen pas na het filter
       rxData : Array[0..7] of Byte;
       rxAck : Bool;
       clearOld : Bool;
@@ -51,11 +68,57 @@ VERSION : 0.1
    VAR_TEMP
       i : Int;
       found : Bool;
+      want : Array[0..3] of DWord;
+      k : Int;
    END_VAR
 
 
 BEGIN
-	// can_id_spy versie 0.1 (2026-11-30)
+	// can_id_spy versie 0.2 (2026-11-30)
+	// filter zetten bij een stijgende flank van enable of clear
+	IF #enable AND (NOT #enableOld OR (#clear AND NOT #clearOld)) THEN
+	    #want[0] := #filterId1;
+	    #want[1] := #filterId2;
+	    #want[2] := #filterId3;
+	    #want[3] := #filterId4;
+	    #k := 0;
+	    FOR #i := 0 TO 15 DO
+	        #filters[#i].ignoreFilter := TRUE;
+	        #filters[#i].messageFilter := 1;   // alleen dataframes
+	        #filters[#i].messageIdFormat := #filterIdFormat;
+	        #filters[#i].messageId := 16#0;
+	    END_FOR;
+	    FOR #i := 0 TO 3 DO
+	        IF #want[#i] <> 16#0 THEN
+	            #filters[#k].messageId := #want[#i];
+	            #filters[#k].ignoreFilter := FALSE;
+	            #k := #k + 1;
+	        END_IF;
+	    END_FOR;
+	    #filterCount := INT_TO_USINT(#k);
+	    #filterSet := FALSE;
+	    #filterExec := #k > 0;
+	    #rcvOn := #k = 0;   // zonder filter meteen ontvangen
+	END_IF;
+	IF NOT #enable THEN
+	    #rcvOn := FALSE;
+	    #filterExec := FALSE;
+	END_IF;
+	#enableOld := #enable;
+
+	#setFilter(execute := #filterExec,
+	           proxyIndex := #rxProxyIndex,
+	           hwIoOfTransparentModul := #hwIdCmCan,
+	           cntOfFilter := #filterCount,
+	           filterData := #filters);
+	IF #filterExec AND (#setFilter.done OR #setFilter.error) THEN
+	    #filterExec := FALSE;
+	    #filterStatus := #setFilter.status;
+	    #filterSet := #setFilter.done;
+	    #rcvOn := TRUE;
+	    #rxClear := TRUE;
+	END_IF;
+
 	IF #clear AND NOT #clearOld THEN
 	    FOR #i := 0 TO 31 DO
 	        #ids[#i] := 16#0;
@@ -72,7 +135,7 @@ BEGIN
 	END_IF;
 	#clearOld := #clear;
 
-	#rcv(enable := #enable,
+	#rcv(enable := #enable AND #rcvOn,
 	     canModulStatusByte := #canStatus,
 	     deviceType := FALSE,
 	     ignoreRcvFilterSetting := #ignoreFilter,
