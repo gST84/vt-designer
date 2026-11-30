@@ -63,6 +63,20 @@ De FB zet 7 ID-filters: naast die van de testclient ook TP.DT van de VT naar ons
 - `diag` toont de toestand, foutantwoorden van de VT (`cmdErrors`, `lastCmd…`) en meldingen voor objecten die
   niet in `VT_Io` staan (`unknownEvents`, `lastUnknownId`).
 
+## Problemen zoeken (vanaf versie 0.9)
+
+- `diag.vtStatusCount` hoort elke seconde met 1 op te lopen. Valt de VT 3 s stil, dan stijgt `vtLostCount` en
+  meldt de FB zich opnieuw aan (een lopende pool-overdracht wordt eerst afgebroken, `tpAbortsSent`).
+- `diag.foreignFrames` moet 0 blijven: anders laat het filter van de CM CAN frames door die niet voor ons zijn
+  (`lastForeignId` = het laatste). Op een drukke bus (bv. een Fendt) loopt de ontvangstbuffer dan over en gaan
+  CTS en VT Status verloren.
+- `diag.ctsCount`: CTS-berichten van de VT. Blijft hij 0 tijdens de pool-upload, dan antwoordt de VT niet op de RTS.
+- Get Memory wordt tot 3 keer gestuurd (`getMemoryTries`). Na een fout (9xx) meldt de FB zich na
+  `restartDelay` (standaard 5 s) vanzelf opnieuw aan; `restarts` en `lastError` blijven staan.
+- `rxPerCycle` (standaard 1) = de handshake van versie 0.8, 1 frame per 2 cycli. Met 2..32 leest de FB zoveel
+  frames per cyclus en bevestigt hij elk frame meteen. **Nog niet op een S7 getest**: kijk na een test of
+  `maxRxPerCycle` boven 1 komt en alles normaal werkt; anders terug naar 1.
+
 ## Nog na te kijken bij het testen
 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
