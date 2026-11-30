@@ -1,5 +1,5 @@
 // =====================================================================
-//  VT_Client-datatypes versie 0.4 (2026-11-30), horen bij VT_Client 0.10
+//  VT_Client-datatypes versie 0.4 (2026-11-30), horen bij VT_Client 0.11
 //  VT_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeVtc…), zodat dit naast vt_test_project in hetzelfde project kan staan.
 //  Versie 0.4 – 2026-11-30 – typeVtcDiag: rxOverflows, rxFilterInvalid (uitgangen van de receive-FB).
