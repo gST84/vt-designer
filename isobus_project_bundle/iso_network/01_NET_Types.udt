@@ -1,6 +1,7 @@
 // =====================================================================
-//  ISO_Network-datatypes versie 0.2 (2026-11-30), horen bij ISO_Network 0.2
+//  ISO_Network-datatypes versie 0.3 (2026-11-30), horen bij ISO_Network 0.3
 //  Eerst importeren.
+//  Versie 0.3 – 2026-11-30 – typeNetDiag: addressChanges.
 //  Versie 0.2 – 2026-11-30 – typeNetNode: name heet nu isoName (name is gereserveerd in TIA).
 //  Versie 0.1 – 2026-11-30 – eerste versie.
 // =====================================================================
@@ -26,7 +27,7 @@ VERSION : 0.2
 END_TYPE
 
 TYPE "typeNetDiag"
-VERSION : 0.1
+VERSION : 0.3
    STRUCT
       stateText : String[40];
       scans : UDInt;   // verstuurde vragen naar alle adresclaims
@@ -39,7 +40,8 @@ VERSION : 0.1
       rcvStatus : Word;
       sendStatus : Word;
       sendTimeouts : UDInt;
-      conflicts : UDInt;   // iemand anders claimde myAddress met een andere NAME
+      conflicts : UDInt;   // iemand anders claimde freeAddress met een andere NAME
+      addressChanges : UDInt;   // keren dat een nieuw vrij adres gekozen werd na een conflict
       lastConflictName : Array[0..7] of Byte;
    END_STRUCT;
 

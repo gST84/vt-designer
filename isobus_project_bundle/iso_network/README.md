@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.2)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.3)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -16,8 +16,16 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 - Een VT herkent hij aan functie 29 in zijn NAME én aan zijn VT Status. Een gemiste claim is dus geen probleem.
 - Stuurt de VT `vtLostTime` (3 s) geen VT Status meer, dan wist hij de tabel en zoekt hij opnieuw.
 - Uitgangen: `vtAddress`, `tcAddress` (functie 130), `tecuAddress` (134), `fileServerAddress` (61),
-  16#FF = niet gevonden; `vtFound`, `ready`, `nodeCount`, de tabel `nodes[0..31]` met per toestel adres,
-  NAME, fabrikant, functie en instantie; `addressConflict` als iemand anders `myAddress` claimt.
+  16#FF = niet gevonden; `vtFound`, `tcFound`, `ecuFound`, `fileServerFound`, `ready`, `nodeCount`, de tabel
+  `nodes[0..31]` met per toestel adres, NAME, fabrikant, functie en instantie.
+- **Vrij adres voor onze werkset** (`autoAddress` = TRUE): na de eerste zoekronde kiest hij `myAddress` als niemand
+  anders dat adres heeft, anders het eerste vrije adres van 128 (16#80) tot 247 (16#F7). Dat staat in `freeAddress`;
+  `addressReady` wordt TRUE zodra het gekozen is. Claimt later een ander toestel dat adres, dan kiest hij een nieuw
+  (`addressConflict`, `diag.addressChanges`) en zet hij `addressReady` 1 s uit: VT_Client en TC_Client stoppen dan en
+  melden zich opnieuw aan op het nieuwe adres.
+- Onze eigen claims (van VT_Client/TC_Client) herkent hij aan de identiteit en fabrikant in de NAME: zet
+  `ownIdentity` en `ownManufacturer` gelijk aan `nameIdentity` en `nameManufacturer` van VT_Client
+  (standaard 12345 en 0).
 
 ## Hardware
 
@@ -27,22 +35,28 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 - **Eigen transmit proxy** (niet die van VT_Client: twee FB's op één proxy storen elkaar).
 - Let op: de index in de proxytabel van TIA staat in **hex**. Index "11 hex" = `16#11`.
 
-## Aanroepen (vóór VT_Client)
+## Aanroepen (vóór VT_Client en TC_Client)
 
 ```
 "ISO_Network_DB"(enable     := TRUE,
-                 myAddress  := 16#90,
+                 myAddress  := 16#90,      // gewenst adres; met autoAddress enkel als het vrij is
                  canStatus  := "PLC_1.CM CAN_1.CAN transparent.Status",
                  rxProxyIn  := "NetRcvIn",  rxProxyOut := "NetRcvOut",
                  txProxyIn  := "NetSendIn", txProxyOut := "NetSendOut");
 
-"VT_Client_DB"(enable    := "VtEnable" AND "ISO_Network_DB".vtFound,
+"VT_Client_DB"(enable    := "VtEnable" AND "ISO_Network_DB".vtFound AND "ISO_Network_DB".addressReady,
+               myAddress := "ISO_Network_DB".freeAddress,
                vtAddress := "ISO_Network_DB".vtAddress,
+               ...);
+
+"TC_Client_DB"(enable    := "VT_Client_DB".running AND "ISO_Network_DB".tcFound,
+               myAddress := "ISO_Network_DB".freeAddress,
+               tcAddress := "ISO_Network_DB".tcAddress,
                ...);
 ```
 
-VT_Client (vanaf 0.15) meldt zich vanzelf opnieuw aan als `vtAddress` verandert. Valt `vtFound` weg
-(VT kwijt, opnieuw zoeken), dan stopt VT_Client en start hij opnieuw zodra de VT terug is.
+VT_Client (vanaf 0.15) en TC_Client (vanaf 0.5) melden zich vanzelf opnieuw aan als `vtAddress` of `tcAddress`
+verandert. Valt `vtFound` of `addressReady` weg, dan stoppen ze en starten ze opnieuw zodra alles terug is.
 
 ## Nog na te kijken
 
