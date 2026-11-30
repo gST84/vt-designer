@@ -1,5 +1,5 @@
 // =====================================================================
-//  LCan_CL2 – de CAN-laag van VT_Client en TC_Client in CODESYS.
+//  LCan_CL2 versie 0.4 (2026-11-30) – de CAN-laag van VT_Client en TC_Client in CODESYS.
 //  Dezelfde blokken als de Siemens-bibliotheek LCan (ET 200SP CM CAN), maar op de standaard-
 //  bibliotheek "CAA CanL2" van CODESYS (namespace CL2), zodat de vertaalde VT_Client en TC_Client
 //  ongewijzigd werken:
@@ -13,6 +13,7 @@
 //  na "// ---- code" de implementatie. De VT Designer leest dit bestand en zet het mee in de
 //  PLCopen XML; in CODESYS plak je per object de declaratie en de code.
 //
+//  Versie 0.4 – 2026-11-30 – LCan_RcvTransparentMessage: uitgangen receiveBufferOverFlow en receiveFilterInvalid (zoals LCan).
 //  Versie 0.3 – 2026-11-27 – tekens van een tekst via een pointer (Strg_Byte, Chars_TO_Strg): de index op een STRING
 //  gaf in CODESYS telkens het eerste teken ('GEREED' werd GGGGGG op de VT).
 //  Versie 0.2 – 2026-11-27 – elke ingang van de CAA-functies ingevuld (CODESYS laat er geen weg), eEvent := CB.EVENT.NO_EVENT.
@@ -47,7 +48,7 @@ END_VAR
 
 // ======== POU LCan_SetTransparentFilter
 FUNCTION_BLOCK LCan_SetTransparentFilter
-// lcan_cl2 versie 0.3 (2026-11-27)
+// lcan_cl2 versie 0.4 (2026-11-30)
 // Stijgende flank op execute: de regels van filterData met ignoreFilter = FALSE worden de
 // filterlijst van (hwIoOfTransparentModul, proxyIndex) voor LCan_RcvTransparentMessage.
 VAR_INPUT
@@ -110,7 +111,7 @@ busy := FALSE;
 
 // ======== POU LCan_RcvTransparentMessage
 FUNCTION_BLOCK LCan_RcvTransparentMessage
-// lcan_cl2 versie 0.3 (2026-11-27)
+// lcan_cl2 versie 0.4 (2026-11-30)
 // Eén ontvangen 29-bit dataframe per handshake, zoals met de CM CAN: valid = TRUE toont een frame;
 // een stijgende flank op ackMessage bevestigt het en toont het volgende frame dat door de filterlijst
 // (LCan_SetTransparentFilter met hetzelfde netId en proxyIndex) komt. Elke instantie heeft een eigen
@@ -131,6 +132,8 @@ VAR_OUTPUT
 	error : BOOL;
 	status : WORD;	// 16#7000 wacht op een frame, 16#0000 frame getoond, anders de CL2-foutcode (CL2.ERROR)
 	messageId : DWORD;	// 29-bit identifier
+	receiveBufferOverFlow : BOOL;	// zoals de CM CAN; hier altijd FALSE (CL2 meldt dat niet)
+	receiveFilterInvalid : BOOL;	// TRUE = geen filterlijst gezet en ignoreRcvFilterSetting = FALSE
 END_VAR
 VAR_IN_OUT
 	messageData : ARRAY[0..7] OF BYTE;
@@ -184,6 +187,11 @@ END_IF;
 error := FALSE;
 net := USINT_TO_INT(netId);
 px := BYTE_TO_INT(proxyIndex);
+receiveBufferOverFlow := FALSE;
+receiveFilterInvalid := NOT ignoreRcvFilterSetting AND (net > 7 OR px > 31);
+IF NOT receiveFilterInvalid AND NOT ignoreRcvFilterSetting THEN
+	receiveFilterInvalid := NOT LCan_CL2.filters[net, px].valid;
+END_IF;
 
 IF resetRcvMsgBuffer AND NOT resetOld THEN	// wachtende frames wissen
 	FOR i := 1 TO 1000 DO
@@ -246,7 +254,7 @@ END_IF;
 
 // ======== POU LCan_SendTransparentMessage
 FUNCTION_BLOCK LCan_SendTransparentMessage
-// lcan_cl2 versie 0.3 (2026-11-27)
+// lcan_cl2 versie 0.4 (2026-11-30)
 // Stijgende flank op execute: messageData (8 bytes) met messageId in de zendwachtrij van CL2.
 // done of error volgt in dezelfde aanroep en blijft tot execute FALSE is.
 VAR_INPUT
@@ -319,7 +327,7 @@ busy := FALSE;
 
 // ======== POU Chars_TO_Strg
 FUNCTION Chars_TO_Strg : BOOL
-// lcan_cl2 versie 0.3 (2026-11-27)
+// lcan_cl2 versie 0.4 (2026-11-30)
 // Zoals Chars_TO_Strg in TIA Portal: Cnt tekens vanaf Chars[pChars] (relatief tot de ondergrens) als tekst.
 VAR_INPUT
 	pChars : DINT;	// eerste teken, relatief tot de ondergrens van Chars
@@ -360,7 +368,7 @@ Chars_TO_Strg := TRUE;
 
 // ======== POU Strg_Byte
 FUNCTION Strg_Byte : BYTE
-// lcan_cl2 versie 0.3 (2026-11-27)
+// lcan_cl2 versie 0.4 (2026-11-30)
 // Zoals CHAR_TO_BYTE(s[i]) in TIA Portal: teken i (vanaf 1) van een tekst, als byte. De vertaling schrijft
 // CHAR_TO_BYTE(s[i]) als Strg_Byte(ADR(s), i). Een index op de STRING zelf (s[i - 1]) gaf in CODESYS telkens
 // het eerste teken.

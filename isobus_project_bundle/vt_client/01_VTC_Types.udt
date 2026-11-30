@@ -1,7 +1,8 @@
 // =====================================================================
-//  VT_Client-datatypes versie 0.3 (2026-11-30), horen bij VT_Client 0.9
+//  VT_Client-datatypes versie 0.4 (2026-11-30), horen bij VT_Client 0.10
 //  VT_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeVtc…), zodat dit naast vt_test_project in hetzelfde project kan staan.
+//  Versie 0.4 – 2026-11-30 – typeVtcDiag: rxOverflows, rxFilterInvalid (uitgangen van de receive-FB).
 //  Versie 0.3 – 2026-11-30 – typeVtcDiag: tellers voor VT Status, CTS, frames buiten het filter, VT kwijt,
 //  Get Memory-pogingen, automatische herstarts en de laatste fout.
 //  Versie 0.2 – 2026-11-25 – typeVtcDiag: vtUsed, vtDiscovered, devicesSeen, requestsFrom.
@@ -102,7 +103,7 @@ VERSION : 0.1
 END_TYPE
 
 TYPE "typeVtcDiag"
-VERSION : 0.3
+VERSION : 0.4
    STRUCT
       stateText : String[40];   // leesbare toestand
       vtSeen : Bool;   // VT Status ontvangen
@@ -147,6 +148,8 @@ VERSION : 0.3
       tpAbortsSent : UDInt;   // TP-aborts die wij stuurden
       restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
       lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
+      rxOverflows : UDInt;   // cycli waarin de receive proxy meldde dat hij frames weggooide (buffer vol)
+      rxFilterInvalid : Bool;   // de receive proxy meldt: geen geldig filter gezet
    END_STRUCT;
 
 END_TYPE
