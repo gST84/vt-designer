@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal)
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.5
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -16,7 +16,9 @@ De task controller (TC) van een terminal stuurt volgens een taakkaart secties aa
 
 In de CM CAN (CAN transparent) naast die van `VT_Client`:
 
-1. **Een receive proxy voor TC-verkeer** (bv. index 4) en **een tweede transmit proxy**. `TC_Client` en
+1. **Een receive proxy voor TC-verkeer** en **een tweede transmit proxy**. Bij de receive proxy:
+   *Receive and process all messages* = **No** (de FB zet zelf zijn filters). De index in de proxytabel van TIA
+   staat in **hex**: "11 hex" = `rxProxyIndex := 16#11`. `TC_Client` en
    `VT_Client` mogen geen proxy delen: elk blok schrijft elke cyclus zijn proxy-uitgangen.
 2. Tags op de beginadressen, met de types `LCan_typeRcvIn/OutTransparentMessage` en
    `LCan_typeSendIn/OutTransparentMessage`.
@@ -36,7 +38,7 @@ Na een wijziging van het werktuig in de designer: de drie geëxporteerde bestand
 ```
 "TC_Client_DB"(enable       := "VT_Client_DB".running,   // adres geclaimd door VT_Client
                myAddress    := 16#90,
-               tcAddress    := 16#FF,                    // zelf zoeken (functie 130), of vast bv. 16#F7
+               tcAddress    := 16#FF,                    // zelf zoeken (functie 130), of "ISO_Network_DB".tcAddress
                ownClaim     := FALSE,                    // TRUE zonder VT_Client, zie hieronder
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
@@ -84,6 +86,23 @@ Draait er geen `VT_Client`, zet dan `ownClaim := TRUE` en koppel `enable` niet a
 
 Nooit `ownClaim := TRUE` samen met een draaiende `VT_Client`: dan beheren twee blokken hetzelfde adres. De
 filterlijst groeit naar 16 identifiers; neemt de CM CAN die niet over, het station even spanningsloos maken.
+
+## Problemen zoeken (vanaf versie 0.5)
+
+Zoals bij VT_Client 0.16 (veldtest op een Fendt):
+
+- `diag.tcStatusCount` hoort elke 2 s met 1 op te lopen. Valt de TC 6 s stil, dan stijgt `tcLostCount` en meldt de
+  FB zich opnieuw aan (een lopende overdracht wordt eerst afgebroken, `tpAbortsSent`).
+- `diag.foreignFrames` moet 0 blijven: anders laat het filter van de CM CAN frames door die niet voor ons zijn
+  (`lastForeignId`). Kijk dan *Receive and process all messages* en `rxProxyIndex` (hex) na.
+- `diag.ctsCount`: CTS van de TC tijdens het sturen van de beschrijving. Blijft hij 0, dan antwoordt de TC niet.
+- Met `tcAddress := 16#FF` zoekt de FB de TC zelf (tot 5 s) en zoekt hij opnieuw als het statusbericht 6 s wegblijft
+  (`tcResearches`): het adres van een terminal is niet altijd hetzelfde. Een nieuw `tcAddress` van buiten
+  (bv. ISO_Network) → opnieuw aanmelden (`tcAddressChanges`).
+- Na een fout (9xx) meldt de FB zich na `restartDelay` (standaard 5 s) vanzelf opnieuw aan; `restarts` en
+  `lastError` blijven staan. Niet na 909 (adres verloren).
+- Tijdens het sturen van de beschrijving staan hoogstens 48 van de 64 frames in de wachtrij, zodat het statusbericht
+  er altijd tussen kan.
 
 ## Wat er gebeurt
 

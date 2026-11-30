@@ -1,4 +1,5 @@
 // =====================================================================
+//  TC_Client versie 0.5 (2026-11-30)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -11,6 +12,12 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.5 – 2026-11-30 – verbeteringen van VT_Client 0.9-0.16 (veldtest Fendt): diag-tellers (tcStatusCount,
+//  ctsCount, foreignFrames, tcLostCount, tpAbortsSent, restarts, lastError, tcResearches, tcAddressChanges), na een
+//  fout (9xx) vanzelf opnieuw aanmelden na restartDelay, TC zoeken tot 5 s (klaar zodra een TC gezien is) en opnieuw
+//  zoeken als het statusbericht wegblijft, nieuw tcAddress van buiten (bv. ISO_Network) → opnieuw aanmelden,
+//  ontvangen 500 ms uit tussen zoeken en filter zetten, TP/ETP Abort als de TC wegvalt tijdens een overdracht,
+//  hoogstens 48 TP-pakketten in de wachtrij (plaats voor het statusbericht), versie bovenaan en in elk blok.
 //  Versie 0.4 – 2026-11-26 – overdracht van de beschrijving: End of Message Ack (TP en ETP) enkel na alle
 //  pakketten en met de juiste lengte, CTS buiten het bericht genegeerd, ontvangstbuffer leeg bij het
 //  starten en vóór de overdracht, zend-time-out van 1 s.
@@ -23,10 +30,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.4'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.5'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.5
+//tc_client versie 0.5 (2026-11-30)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -36,6 +43,7 @@ VERSION : 0.4
    END_VAR
 
 BEGIN
+	// tc_client versie 0.5 (2026-11-30)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -44,10 +52,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.4'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.5'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.5
+//tc_client versie 0.5 (2026-11-30)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -60,6 +68,7 @@ VERSION : 0.4
    END_VAR
 
 BEGIN
+	// tc_client versie 0.5 (2026-11-30)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -72,23 +81,23 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.4'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.5'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.5
+//tc_client versie 0.5 (2026-11-30)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //het adres geclaimd heeft (VT_Client.running). Zonder VT_Client: ownClaim = TRUE, enable vrij.
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
    VAR_INPUT
       enable : Bool;   // TRUE = verbinden met de TC, positieve flank = (her)start
       myAddress : Byte := 16#90;   // ons bronadres (zelfde als VT_Client)
-      tcAddress : Byte := 16#FF;   // adres van de task controller; 16#FF = zelf zoeken (functie 130, anders 16#F7)
+      tcAddress : Byte := 16#FF;   // adres van de task controller; 16#FF = zelf zoeken (aanbevolen: het adres kan veranderen), of uit ISO_Network
       ownClaim : Bool := FALSE;   // TRUE = zonder VT_Client: zelf het adres claimen en Request for Address Claimed beantwoorden
       canStatus : Byte;   // statusbyte van de CM CAN
       hwIdCmCan : HW_IO;   // hardware-ID van de CM CAN (systeemconstante)
-      rxProxyIndex : Byte := 4;   // nummer van de receive proxy voor TC-verkeer (niet die van VT_Client)
+      rxProxyIndex : Byte := 4;   // index van de receive proxy voor TC-verkeer (niet die van VT_Client); de proxytabel van TIA toont hem in hex: "11 hex" = 16#11
       startupDelay : Time := T#6S;   // wachttijd na de start (ISO 11783-10)
       info : "typeTcPoolInfo";   // "TC_Pool".info
       sectionCount : USInt;   // "TC_Io".par.sectionCount (0 = maximum)
@@ -98,6 +107,7 @@ VERSION : 0.4
       nameFunction : Byte := 129;
       nameFunctionInstance : Byte := 0;
       nameDeviceClass : Byte := 0;
+      restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw aanmelden; T#0S = blijven staan
    END_VAR
 
    VAR_OUTPUT
@@ -202,6 +212,8 @@ VERSION : 0.4
       claimsSent : UDInt;   // Address Claimed op verzoek gestuurd
       nacksSent : UDInt;   // NACK op een verzoek gestuurd
       lostToName : Array[0..7] of Byte;   // NAME van het toestel dat ons adres won
+      tError : Time;   // laatste cyclus zonder fout (voor restartDelay)
+      tWait : Time;   // begin van het wachten in toestand 5
    END_VAR
 
    VAR_TEMP
@@ -240,10 +252,13 @@ VERSION : 0.4
       cs : DInt;
       c1 : Int;
       c2 : Int;
+      autoRestart : Bool;
+      addrChange : Bool;
    END_VAR
 
 
 BEGIN
+	// tc_client versie 0.5 (2026-11-30)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -253,8 +268,30 @@ BEGIN
 	    #idEtpDt := 16#1CC70000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
 	    #haveMsg := FALSE;
 
-	    IF #enable AND NOT #edgeEnable THEN   // (her)start
+	    // na een fout (9xx): na restartDelay vanzelf opnieuw aanmelden (tError = laatste cyclus zonder fout)
+	    // niet na 909 (adres verloren aan een toestel met voorrang): dan blijft hij staan (ISO 11783-5)
+	    #autoRestart := #enable AND #edgeEnable AND #st >= 900 AND #st <> 909 AND #restartDelay > T#0S
+	                    AND "TCC_Elapsed"(since := #tError, now := #now) >= #restartDelay;
+	    IF #autoRestart THEN
+	        #diag.restarts := #diag.restarts + 1;   // blijft staan
+	        #diag.lastError := #st;
+	    END_IF;
+	    // tcAddress van buiten (bv. ISO_Network) veranderd tijdens het werken: opnieuw aanmelden op het nieuwe adres
+	    #addrChange := #enable AND #edgeEnable AND #tcAddress <> 16#FF AND #tcUse <> 16#FF AND #tcAddress <> #tcUse
+	                   AND #st >= 5 AND #st < 900;
+	    IF #addrChange THEN
+	        #diag.tcAddressChanges := #diag.tcAddressChanges + 1;   // blijft staan
+	    END_IF;
+
+	    IF (#enable AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
 	        #diag.stateText := '';
+	        #diag.tcStatusCount := 0;
+	        #diag.ctsCount := 0;
+	        #diag.foreignFrames := 0;
+	        #diag.lastForeignId := 0;
+	        #diag.tcLostCount := 0;
+	        #diag.tpAbortsSent := 0;
+	        #diag.tcResearches := 0;
 	        #diag.tcSeen := FALSE;
 	        #diag.labelMatch := FALSE;
 	        #diag.transferError := 0;
@@ -378,11 +415,14 @@ BEGIN
 	               filterData := #filters);
 
 	    IF #st = 2 THEN
-	        IF #setFilter.done THEN
+	        // ontvangen minstens 500 ms uit laten: na het zoeken (alles ontvangen) startte de receive-FB
+	        // anders niet goed opnieuw met het filter (status 16#7002, niets meer binnen)
+	        IF #setFilter.done AND "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
 	            #filterExec := FALSE;
 	            #rxClear := TRUE;   // oude berichten uit de buffer
 	            #st := 5;
 	            #tState := #now;
+	            #tWait := #now;
 	        ELSIF #setFilter.error OR "TCC_Elapsed"(since := #tState, now := #now) > T#5S THEN
 	            #diag.filterStatus := #setFilter.status;
 	            #filterExec := FALSE;
@@ -395,7 +435,7 @@ BEGIN
 	    // tijdens het claimen en zoeken (toestand 6-7 en 3-4) alles ontvangen; in 1-2 uit, zodat de FB opnieuw
 	    // start met filters
 	    #rcvAll := #st = 3 OR #st = 4 OR #st = 6 OR #st = 7;
-	    #rcvOn := #st >= 5 OR #rcvAll;
+	    #rcvOn := (#st >= 5 AND #st <> 8) OR #rcvAll;   // 8: even uit vóór opnieuw zoeken
 	    #rcv(enable := #rcvOn,
 	         canModulStatusByte := #canStatus,
 	         deviceType := FALSE,
@@ -411,6 +451,19 @@ BEGIN
 	    #rxAck := #rcv.valid AND NOT #rxAck;
 
 	    IF #rxAck THEN
+	        // frame dat het filter had moeten tegenhouden?
+	        IF NOT #rcvAll THEN
+	            #found := FALSE;
+	            FOR #i := 0 TO USINT_TO_DINT(#nFilters) - 1 DO
+	                IF #filters[#i].messageId = #rcv.messageId THEN
+	                    #found := TRUE;
+	                END_IF;
+	            END_FOR;
+	            IF NOT #found THEN
+	                #diag.foreignFrames := #diag.foreignFrames + 1;
+	                #diag.lastForeignId := #rcv.messageId;
+	            END_IF;
+	        END_IF;
 	        #diag.rxFrames := #diag.rxFrames + 1;
 	        #pf := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 16));
 	        #ps := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 8));
@@ -440,6 +493,7 @@ BEGIN
 	            // ---- procesdata (PGN 0xCB00)
 	            IF #ps = 16#FF AND #rxData[0] = 16#FE THEN   // statusbericht van de TC
 	                #diag.tcSeen := TRUE;
+	                #diag.tcStatusCount := #diag.tcStatusCount + 1;
 	                #tTcStatus := #now;
 	                #tcStatusByte := #rxData[4];
 	                #ctrl.taskActive := (#rxData[4] AND 16#01) <> 0;
@@ -453,6 +507,9 @@ BEGIN
 	        ELSIF #pf = 16#EC AND #ps = #myAddress AND #sa = #tcUse THEN
 	            // ---- TP.CM over onze beschrijving (PGN 0x00CB00)
 	            IF #rxData[5] = 16#00 AND #rxData[6] = 16#CB AND #rxData[7] = 16#00 THEN
+	                IF #rxData[0] = 16#11 THEN
+	                    #diag.ctsCount := #diag.ctsCount + 1;
+	                END_IF;
 	                IF #rxData[0] = 16#11 AND (#tpState = 2 OR #tpState = 3) THEN   // CTS
 	                    #n := BYTE_TO_DINT(#rxData[1]);
 	                    IF #n > 0 AND BYTE_TO_DINT(#rxData[2]) >= 1 AND BYTE_TO_DINT(#rxData[2]) <= #tpPackets THEN
@@ -482,6 +539,9 @@ BEGIN
 	        ELSIF #pf = 16#C8 AND #ps = #myAddress AND #sa = #tcUse THEN
 	            // ---- ETP.CM over onze beschrijving
 	            IF #rxData[5] = 16#00 AND #rxData[6] = 16#CB AND #rxData[7] = 16#00 THEN
+	                IF #rxData[0] = 16#15 THEN
+	                    #diag.ctsCount := #diag.ctsCount + 1;
+	                END_IF;
 	                IF #rxData[0] = 16#15 AND #tpState >= 12 AND #tpState <= 14 THEN   // CTS
 	                    #n := BYTE_TO_DINT(#rxData[1]);
 	                    #x := BYTE_TO_DINT(#rxData[2]) + BYTE_TO_DINT(#rxData[3]) * 256 + BYTE_TO_DINT(#rxData[4]) * 65536;
@@ -516,6 +576,7 @@ BEGIN
 	                IF #st >= 10 AND #st < 900 THEN
 	                    #st := 5;
 	                    #tState := #now;
+	                    #tWait := #now;
 	                    #tpState := 0;
 	                    #statusOn := FALSE;
 	                    #ctrl.connected := FALSE;
@@ -710,8 +771,15 @@ BEGIN
 	                #st := 4;
 	            END_IF;
 
-	        4:  // 1 s antwoorden verzamelen; TC = functie 130, instantie 0 heeft voorrang
-	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#1S THEN
+	        4:  // antwoorden verzamelen (max. 5 s, klaar zodra een TC gezien is); TC = functie 130, instantie 0 heeft voorrang
+	            #found := #statusSa <> 16#FF;
+	            FOR #i := 0 TO #nClaims - 1 DO
+	                IF #claimFn[#i] = 16#82 THEN
+	                    #found := TRUE;
+	                END_IF;
+	            END_FOR;
+	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#5S
+	               OR (#found AND "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS) THEN
 	                #k := -1;
 	                FOR #i := 0 TO #nClaims - 1 DO
 	                    IF #claimFn[#i] = 16#82 AND #claimInst[#i] = 16#00 AND #k < 0 THEN
@@ -744,6 +812,22 @@ BEGIN
 	            IF "TCC_Elapsed"(since := #tState, now := #now) >= #startupDelay AND #diag.tcSeen
 	                AND "TCC_Elapsed"(since := #tTcStatus, now := #now) < T#3S THEN
 	                #st := 10;
+	            ELSIF #tcAddress = 16#FF AND "TCC_Elapsed"(since := #tWait, now := #now) > T#6S
+	                AND (NOT #diag.tcSeen OR "TCC_Elapsed"(since := #tTcStatus, now := #now) > T#6S) THEN
+	                // zelf zoeken en 6 s geen statusbericht van dat adres: de TC heeft misschien een ander adres
+	                #nClaims := 0;
+	                #statusSa := 16#FF;
+	                #tries := 0;
+	                #tcUse := 16#FF;
+	                #diag.tcDiscovered := FALSE;
+	                #diag.tcResearches := #diag.tcResearches + 1;
+	                #tState := #now;
+	                #st := 8;   // even zonder ontvangen, dan opnieuw zoeken
+	            END_IF;
+
+	        8:  // ontvangen 500 ms uit (de receive-FB herstart dan zonder filter), dan zoeken
+	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	                #st := 3;
 	            END_IF;
 
 	        6:  // ownClaim: ons adres claimen (Address Claimed, PGN 0xEE00, aan iedereen)
@@ -1064,12 +1148,33 @@ BEGIN
 
 	    // TC verdwenen? (geen statusbericht gedurende 6 s) → opnieuw aanmelden
 	    IF #st >= 10 AND #st < 900 AND "TCC_Elapsed"(since := #tTcStatus, now := #now) > T#6S THEN
+	        IF (#tpState >= 1 AND #tpState <= 3) OR (#tpState >= 11 AND #tpState <= 14) THEN   // lopende overdracht netjes afbreken (reden 3 = timeout)
+	            #d := #ff8;
+	            #d[0] := 16#FF;
+	            #d[1] := 16#03;
+	            #d[5] := 16#00;
+	            #d[6] := 16#CB;
+	            #d[7] := 16#00;
+	            IF #tpState <= 3 THEN
+	                #ok := "TCC_Push"(id := #idTpCm, data := #d, q := #q);
+	            ELSE
+	                #ok := "TCC_Push"(id := #idEtpCm, data := #d, q := #q);
+	            END_IF;
+	            IF #ok THEN
+	                #diag.tpAbortsSent := #diag.tpAbortsSent + 1;
+	            END_IF;
+	        END_IF;
+	        #diag.tcLostCount := #diag.tcLostCount + 1;
 	        #diag.tcSeen := FALSE;
 	        #tpState := 0;
 	        #statusOn := FALSE;
 	        #ctrl.connected := FALSE;
 	        #st := 5;
 	        #tState := #now - #startupDelay;   // geen nieuwe opstarttijd
+	        #tWait := #now;
+	    END_IF;
+	    IF #st < 900 THEN
+	        #tError := #now;   // zo meet restartDelay de tijd in de fouttoestand
 	    END_IF;
 	END_REGION
 
@@ -1248,12 +1353,14 @@ BEGIN
 	                ELSE
 	                    #ok := "TCC_Push"(id := #idEtpCm, data := #d, q := #q);
 	                END_IF;
+	                #diag.tpAbortsSent := #diag.tpAbortsSent + 1;
 	                #diag.tpAbortReason := 16#03;
 	                #tpState := 9;
 	            END_IF;
 
 	        3:  // TP: gevraagde DT-pakketten in de wachtrij zetten zolang er plaats is
-	            WHILE #tpNext <= #tpEnd AND #q.count < 64 DO
+	            // hoogstens 48 frames in de wachtrij: er blijft plaats voor het statusbericht (elke 2 s) en de adresclaim
+	            WHILE #tpNext <= #tpEnd AND #q.count < 48 DO
 	                #d[0] := DINT_TO_BYTE(#tpNext);
 	                FOR #k := 0 TO 6 DO
 	                    #i := (#tpNext - 1) * 7 + #k;
@@ -1300,7 +1407,7 @@ BEGIN
 	            END_IF;
 
 	        14:  // ETP: pakketten van het venster (volgnummer 1..n ten opzichte van de offset)
-	            WHILE #tpNext <= #tpEnd AND #q.count < 64 DO
+	            WHILE #tpNext <= #tpEnd AND #q.count < 48 DO   // plaats voor het statusbericht
 	                #d[0] := DINT_TO_BYTE(#tpNext - #tpOffset);
 	                FOR #k := 0 TO 6 DO
 	                    #i := (#tpNext - 1) * 7 + #k;
@@ -1377,7 +1484,7 @@ BEGIN
 	    CASE #st OF
 	        0: #diag.stateText := 'uit';
 	        1, 2: #diag.stateText := 'ontvangstfilter instellen';
-	        3, 4: #diag.stateText := 'TC zoeken';
+	        3, 4, 8: #diag.stateText := 'TC zoeken';
 	        6, 7: #diag.stateText := 'adres claimen';
 	        5: #diag.stateText := 'wacht op de TC (opstarttijd)';
 	        10: #diag.stateText := 'aanmelden';

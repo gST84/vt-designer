@@ -1,6 +1,9 @@
 // =====================================================================
+//  TC_Client-datatypes versie 0.3 (2026-11-30), horen bij TC_Client 0.5
 //  TC_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeTcc…/typeTc…): los van vt_client, beide kunnen samen in een project.
+//  Versie 0.3 – 2026-11-30 – typeTccDiag: tellers zoals bij VT_Client (tcStatusCount, ctsCount, foreignFrames,
+//  lastForeignId, tcLostCount, tpAbortsSent, restarts, lastError, tcResearches, tcAddressChanges).
 //  Versie 0.2 – 2026-11-25 – typeTccDiag: tcUsed, tcDiscovered, devicesSeen.
 //  Versie 0.1 – 2026-11-25
 // =====================================================================
@@ -69,7 +72,7 @@ VERSION : 0.1
 END_TYPE
 
 TYPE "typeTccDiag"
-VERSION : 0.2
+VERSION : 0.3
    STRUCT
       stateText : String[40];   // leesbare toestand
       tcSeen : Bool;   // statusbericht van de TC ontvangen
@@ -102,6 +105,16 @@ VERSION : 0.2
       tcUsed : Byte;   // gebruikt TC-adres
       tcDiscovered : Bool;   // zelf gevonden (tcAddress = 16#FF)
       devicesSeen : USInt;   // toestellen die op de vraag naar hun adresclaim antwoordden
+      tcStatusCount : UDInt;   // statusberichten van onze TC ontvangen (1 per 2 s)
+      ctsCount : UDInt;   // CTS (TP en ETP) van de TC voor onze beschrijving
+      foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
+      lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
+      tcLostCount : UDInt;   // keren dat 6 s geen statusbericht kwam (opnieuw aanmelden)
+      tpAbortsSent : UDInt;   // TP/ETP-aborts die wij stuurden
+      restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
+      lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
+      tcResearches : UDInt;   // keren dat opnieuw naar de TC gezocht werd (geen statusbericht van het gevonden adres)
+      tcAddressChanges : UDInt;   // keren dat tcAddress van buiten veranderde (opnieuw aangemeld, blijft staan)
    END_STRUCT;
 
 END_TYPE
