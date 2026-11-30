@@ -1,5 +1,5 @@
 // =====================================================================
-//  VT_Client versie 0.13 (2026-11-30)
+//  VT_Client versie 0.14 (2026-11-30)
 //  VT_Client: S7-1500 + ET 200SP CM CAN als ISOBUS-werkset, met PLC-interface.
 //  Laadt de object pool (in delen) en houdt daarna de tabellen van de door de
 //  VT Designer gegenereerde DB "VT_Io" gelijk met het scherm:
@@ -11,6 +11,8 @@
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_VTC_Types.udt.
 //  Staat los van vt_test_project (eigen namen VTC_…/typeVtc…).
+//  Versie 0.14 – 2026-11-30 – ontvangen minstens 500 ms uit tussen zoeken en het filter zetten (en omgekeerd):
+//  na het zoeken kwam er anders niets meer binnen (rcvStatus 16#7002).
 //  Versie 0.13 – 2026-11-30 – VT zoeken (vtAddress = 16#FF): tot 5 s per poging, klaar zodra een VT Status of
 //  VT-adresclaim gezien is; 5 s geen VT Status van het gevonden adres → opnieuw zoeken (de Fendt wisselde
 //  tussen 16#26 en 16#84). diag.vtResearches telt dat.
@@ -36,10 +38,10 @@
 // =====================================================================
 
 FUNCTION "VTC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.13'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.14'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.13
-//vt_client versie 0.13 (2026-11-30)
+VERSION : 0.14
+//vt_client versie 0.14 (2026-11-30)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -49,7 +51,7 @@ VERSION : 0.13
    END_VAR
 
 BEGIN
-	// vt_client versie 0.13 (2026-11-30)
+	// vt_client versie 0.14 (2026-11-30)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -58,10 +60,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "VTC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.13'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.14'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.13
-//vt_client versie 0.13 (2026-11-30)
+VERSION : 0.14
+//vt_client versie 0.14 (2026-11-30)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -74,7 +76,7 @@ VERSION : 0.13
    END_VAR
 
 BEGIN
-	// vt_client versie 0.13 (2026-11-30)
+	// vt_client versie 0.14 (2026-11-30)
 	IF #q.count >= 32 THEN
 	    #VTC_Push := FALSE;
 	ELSE
@@ -87,12 +89,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "VT_Client"
-TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.13'
+TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.14'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.13
-//vt_client versie 0.13 (2026-11-30)
+VERSION : 0.14
+//vt_client versie 0.14 (2026-11-30)
 //Elke cyclus aanroepen, gevolgd door "VT_IoMap"(). enable = TRUE start: filter zetten,
 //address claim, wachten op de VT, pool uploaden. Daarna running = TRUE en volgt het scherm "VT_Io".
    VAR_INPUT
@@ -267,7 +269,7 @@ VERSION : 0.13
 
 
 BEGIN
-	// vt_client versie 0.13 (2026-11-30)
+	// vt_client versie 0.14 (2026-11-30)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idVtCmd := 16#1CE70000 OR SHL(IN := BYTE_TO_DWORD(#vtUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -400,7 +402,9 @@ BEGIN
 	               filterData := #filters);
 
 	    IF #st = 2 THEN
-	        IF #setFilter.done THEN
+	        // ontvangen minstens 500 ms uit laten: na het zoeken (alles ontvangen) startte de receive-FB
+	        // anders niet goed opnieuw met het filter (status 16#7002, geen VT Status meer)
+	        IF #setFilter.done AND "VTC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
 	            #filterExec := FALSE;
 	            #rxClear := TRUE;   // oude berichten uit de buffer
 	            #st := 10;
@@ -915,11 +919,14 @@ BEGIN
 	                #extra[2] := 16#FF;
 	                #diag.vtDiscovered := FALSE;
 	                #diag.vtResearches := #diag.vtResearches + 1;
-	                #st := 6;   // één cyclus zonder ontvangen, dan opnieuw zoeken
+	                #tState := #now;
+	                #st := 6;   // even zonder ontvangen, dan opnieuw zoeken
 	            END_IF;
 
-	        6:  // ontvangen één cyclus uit (de receive-FB herstart dan zonder filter), dan zoeken
-	            #st := 3;
+	        6:  // ontvangen 500 ms uit (de receive-FB herstart dan zonder filter), dan zoeken
+	            IF "VTC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	                #st := 3;
+	            END_IF;
 
 	        30:  // Working Set Master + eerste Maintenance + Get Memory
 	            #rxClear := TRUE;   // geen oude TP-berichten van een vorige overdracht
