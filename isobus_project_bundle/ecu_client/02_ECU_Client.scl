@@ -1,5 +1,5 @@
 // =====================================================================
-//  ECU_Client versie 0.5 (2026-12-01)
+//  ECU_Client versie 0.6 (2026-12-01)
 //  ECU_Client: S7-1500 + ET 200SP CM CAN ontvangt de berichten van de tractor-ECU (TECU) en zet ze
 //  in "typeIsoTractor" (motor, wiel- en grondsnelheid, Machine Selected Speed, hef, aftakas,
 //  aux-ventielen, positie en richting). Alles in één blok, zoals VT_Client en TC_Client:
@@ -11,8 +11,10 @@
 //  en zelfde datatypes. Vanaf 0.4 kan het blok ook opdrachten sturen (ISO 11783-7, tractor klasse 3): hef, aftakas
 //  en aux-ventielen (commandEnable, cmd, eigen transmit proxy, myAddress van ISO_Network).
 //
-//  Vereist: Siemens-bibliotheek LCan, 01_ISO_Types.udt en 02_ISO_TractorDecode.scl (tia_isobus_decoder),
+//  Vereist: Siemens-bibliotheek LCan, 01_ISO_Types.udt (0.2) en 02_ISO_TractorDecode.scl (tia_isobus_decoder),
 //  01_ECU_Types.udt.
+//  Versie 0.6 – 2026-12-01 – verlichting nu in tractor.lights (ISO_TractorDecode 0.2 decodeert PGN 65089), zoals de
+//  andere tractordata; uitgang lights en typeEcuLights weg. Vereist 01_ISO_Types.udt 0.2. UDT 0.5.
 //  Versie 0.5 – 2026-12-01 – verlichting: Lighting Command van de tractor (PGN 65089, 16#FE41) ontvangen en
 //  per lamp in de uitgang lights zetten (werkt ook met contact aan en motor uit). Eén filter erbij, daarom
 //  auxValveCount nu max. 5 (samen 16 filters). UDT 0.4: typeEcuLights.
@@ -26,10 +28,10 @@
 // =====================================================================
 
 FUNCTION "ECU_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - ecu_client 0.5'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - ecu_client 0.6'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.5
-//ecu_client versie 0.5 (2026-12-01)
+VERSION : 0.6
+//ecu_client versie 0.6 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -39,7 +41,7 @@ VERSION : 0.5
    END_VAR
 
 BEGIN
-	// ecu_client versie 0.5 (2026-12-01)
+	// ecu_client versie 0.6 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -48,12 +50,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ECU_Client"
-TITLE = 'ISOBUS tractor-ECU ontvangen (alles in één) - versie 0.5'
+TITLE = 'ISOBUS tractor-ECU ontvangen (alles in één) - versie 0.6'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.5
-//ecu_client versie 0.5 (2026-12-01)
+VERSION : 0.6
+//ecu_client versie 0.6 (2026-12-01)
 //Elke cyclus aanroepen (liefst in een cyclische interrupt-OB van 2..5 ms: 1 frame per 2 aanroepen).
 //enable = TRUE start: filter zetten (of eerst de tractor-ECU zoeken), daarna ontvangen en decoderen in tractor.
    VAR_INPUT
@@ -81,7 +83,6 @@ VERSION : 0.5
       state : Int;
       tecuUsed : Byte;   // gebruikt adres van de tractor-ECU (16#FF = nog niet gevonden)
       commanding : Bool;   // vanaf 0.4: er gaan opdrachten naar de tractor
-      lights : "typeEcuLights";   // vanaf 0.5: verlichting volgens de tractor (Lighting Command)
       diag : "typeEcuDiag";
    END_VAR
 
@@ -122,8 +123,6 @@ VERSION : 0.5
       tCmd : Time;   // laatste periode
       pendHp : Bool;   // Hitch and PTO Commands nog te sturen in deze periode
       pendValves : Word;   // bit n: ventiel n nog te sturen
-      tLights : Time;   // laatste Lighting Command
-      lightsSeen : Bool;
    END_VAR
 
    VAR_TEMP
@@ -153,12 +152,11 @@ VERSION : 0.5
       raw : DInt;
       w : Word;
       pid : DWord;
-      lb : Byte;   // databyte van het Lighting Command
    END_VAR
 
 
 BEGIN
-	// ecu_client versie 0.5 (2026-12-01)
+	// ecu_client versie 0.6 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #newFrame := FALSE;
@@ -320,55 +318,6 @@ BEGIN
 	            IF #sa = #tecuUse THEN
 	                #tLast := #now;
 	                #newFrame := TRUE;
-	                // vanaf 0.5: Lighting Command (65089): 2 bits per lamp, 01 = aan
-	                IF #pf = 16#FE AND #ps = 16#41 THEN
-	                    #tLights := #now;
-	                    #lightsSeen := TRUE;
-	                    #diag.lightsFrames := #diag.lightsFrames + 1;
-	                    FOR #i := 0 TO 7 DO
-	                        #lights.raw[#i] := #rxData[#i];
-	                    END_FOR;
-	                    #lb := #rxData[0];
-	                    #lights.highBeam := (#lb AND 16#03) = 16#01;
-	                    #lights.lowBeam := (#lb AND 16#0C) = 16#04;
-	                    #lights.alternateHead := (#lb AND 16#30) = 16#10;
-	                    #lights.daytimeRunning := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[1];
-	                    #lights.leftTurn := (#lb AND 16#03) = 16#01;
-	                    #lights.rightTurn := (#lb AND 16#0C) = 16#04;
-	                    #lights.beacon := (#lb AND 16#30) = 16#10;
-	                    #lights.frontFog := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[2];
-	                    #lights.leftStop := (#lb AND 16#03) = 16#01;
-	                    #lights.rightStop := (#lb AND 16#0C) = 16#04;
-	                    #lights.centerStop := (#lb AND 16#30) = 16#10;
-	                    #lights.backUp := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[3];
-	                    #lights.tractorMarker := (#lb AND 16#03) = 16#01;
-	                    #lights.implementMarker := (#lb AND 16#0C) = 16#04;
-	                    #lights.tractorClearance := (#lb AND 16#30) = 16#10;
-	                    #lights.implementClearance := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[4];
-	                    #lights.rearHighWork := (#lb AND 16#03) = 16#01;
-	                    #lights.rearLowWork := (#lb AND 16#0C) = 16#04;
-	                    #lights.undersideWork := (#lb AND 16#30) = 16#10;
-	                    #lights.rearFog := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[5];
-	                    #lights.frontHighWork := (#lb AND 16#03) = 16#01;
-	                    #lights.frontLowWork := (#lb AND 16#0C) = 16#04;
-	                    #lights.sideHighWork := (#lb AND 16#30) = 16#10;
-	                    #lights.sideLowWork := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[6];
-	                    #lights.implLeftForward := (#lb AND 16#03) = 16#01;
-	                    #lights.implRightForward := (#lb AND 16#0C) = 16#04;
-	                    #lights.implOem1 := (#lb AND 16#30) = 16#10;
-	                    #lights.implOem2 := (#lb AND 16#C0) = 16#40;
-	                    #lb := #rxData[7];
-	                    #lights.implRearWork := (#lb AND 16#03) = 16#01;
-	                    #lights.implLeftFacing := (#lb AND 16#0C) = 16#04;
-	                    #lights.implRightFacing := (#lb AND 16#30) = 16#10;
-	                    #lights.dataRequest := (#lb AND 16#C0) = 16#40;
-	                END_IF;
 	            END_IF;
 	        END_IF;
 	    END_IF;
@@ -543,11 +492,6 @@ BEGIN
 	END_REGION
 
 	REGION Uitgangen
-	    // verlichting geldig zolang het Lighting Command binnen timeoutSlow komt (de tractor stuurt het ca. 1 keer per s)
-	    #lights.valid := #lightsSeen AND #st = 10 AND "ECU_Elapsed"(since := #tLights, now := #now) <= #timeoutSlow;
-	    IF NOT #lights.valid THEN
-	        #lightsSeen := FALSE;
-	    END_IF;
 	    #receiving := #st = 10 AND NOT #lost AND "ECU_Elapsed"(since := #tLast, now := #now) <= #lostTime;
 	    #error := #st >= 900;
 	    #state := #st;

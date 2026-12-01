@@ -1,6 +1,7 @@
 // =====================================================================
-//  ECU_Client-datatypes versie 0.4 (2026-12-01), horen bij ECU_Client 0.5
+//  ECU_Client-datatypes versie 0.5 (2026-12-01), horen bij ECU_Client 0.6
 //  Importeren na 01_ISO_Types.udt (tia_isobus_decoder) en vóór 02_ECU_Client.scl.
+//  Versie 0.5 – 2026-12-01 – typeEcuLights en lightsFrames weg: verlichting zit nu in typeIsoTractor.lights.
 //  Versie 0.4 – 2026-12-01 – typeEcuLights (verlichting, Lighting Command); typeEcuDiag: lightsFrames.
 //  Versie 0.3 – 2026-12-01 – opdrachten aan de tractor (klasse 3): typeEcuCommand, typeEcuCmdHitch/Pto/Valve;
 //  typeEcuDiag: cmdFrames, cmdLate, cmdSendErrors, cmdSendStatus.
@@ -9,7 +10,7 @@
 // =====================================================================
 
 TYPE "typeEcuDiag"
-VERSION : 0.4
+VERSION : 0.5
    STRUCT
       stateText : String[40];   // leesbare toestand
       tecuUsed : Byte;   // gebruikt adres van de tractor-ECU
@@ -29,7 +30,6 @@ VERSION : 0.4
       cmdLate : UDInt;   // opdrachten die niet binnen cmdPeriod weg raakten
       cmdSendErrors : UDInt;   // fouten of time-outs van de transmit proxy
       cmdSendStatus : Word;   // laatste foutstatus van LCan_SendTransparentMessage
-      lightsFrames : UDInt;   // ontvangen Lighting Commands (vanaf ECU_Client 0.5)
    END_STRUCT;
 
 END_TYPE
@@ -79,43 +79,3 @@ VERSION : 0.1
 
 END_TYPE
 
-TYPE "typeEcuLights"
-VERSION : 0.1
-   STRUCT
-      valid : Bool;   // Lighting Command ontvangen binnen timeoutSlow
-      highBeam : Bool;   // grootlicht
-      lowBeam : Bool;   // dimlicht
-      alternateHead : Bool;   // alternatieve koplampen
-      daytimeRunning : Bool;   // dagrijlichten
-      leftTurn : Bool;   // richtingaanwijzer links
-      rightTurn : Bool;   // richtingaanwijzer rechts
-      beacon : Bool;   // zwaailicht
-      frontFog : Bool;   // mistlampen voor
-      leftStop : Bool;   // remlicht links
-      rightStop : Bool;   // remlicht rechts
-      centerStop : Bool;   // derde remlicht
-      backUp : Bool;   // achteruitrijlicht
-      tractorMarker : Bool;   // contourlichten tractor
-      implementMarker : Bool;   // contourlichten werktuig
-      tractorClearance : Bool;   // breedtelichten tractor
-      implementClearance : Bool;   // breedtelichten werktuig
-      rearHighWork : Bool;   // werklampen achter hoog
-      rearLowWork : Bool;   // werklampen achter laag
-      undersideWork : Bool;   // werklampen onderkant
-      rearFog : Bool;   // mistlamp achter
-      frontHighWork : Bool;   // werklampen voor hoog
-      frontLowWork : Bool;   // werklampen voor laag
-      sideHighWork : Bool;   // werklampen zij hoog
-      sideLowWork : Bool;   // werklampen zij laag
-      implLeftForward : Bool;   // werktuig: links naar voor
-      implRightForward : Bool;   // werktuig: rechts naar voor
-      implOem1 : Bool;   // werktuig: OEM 1
-      implOem2 : Bool;   // werktuig: OEM 2
-      implRearWork : Bool;   // werktuig: werklamp achter
-      implLeftFacing : Bool;   // werktuig: naar links
-      implRightFacing : Bool;   // werktuig: naar rechts
-      dataRequest : Bool;   // de tractor vraagt Lighting Data (PGN 65088) van de werktuigen
-      raw : Array[0..7] of Byte;   // ruwe data (bitvolgorde nakijken: lamp aan/uit en kijken welke 2 bits wisselen)
-   END_STRUCT;
-
-END_TYPE
