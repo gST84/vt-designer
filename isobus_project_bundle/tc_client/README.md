@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.14
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.15
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -20,6 +20,18 @@ In de CM CAN (CAN transparent) naast die van `VT_Client`:
    *Receive and process all messages* = **No** (de FB zet zelf zijn filters). De index in de proxytabel van TIA
    staat in **hex**: "11 hex" = `rxProxyIndex := 16#11`. `TC_Client` en
    `VT_Client` mogen geen proxy delen: elk blok schrijft elke cyclus zijn proxy-uitgangen.
+
+   ### HW-config van de receive proxy (getest 2026-12-01)
+   
+   *Receive and process all messages* = **No**, met **één** filterrij die niets doorlaat, zodat enkel de runtime-filters
+   van de FB gelden:
+   
+   | Format | Bit mask for ID | Message type | Bit verification of ID |
+   |---|---|---|---|
+   | All | `1FFFFFFF` | All | `1FFFFFFF` |
+   
+   Stonden er in de proxy nog andere rijen, dan werkten maar enkele runtime-filters (bij TC_Client met 14 enkel de eerste).
+   Met deze ene rij werken alle 16.
 2. Tags op de beginadressen, met de types `LCan_typeRcvIn/OutTransparentMessage` en
    `LCan_typeSendIn/OutTransparentMessage`.
 3. De adressen komen van `ISO_Network` (vanaf 0.8 zoekt TC_Client de TC niet meer zelf). Zet bij VT_Client
@@ -131,7 +143,8 @@ te testen: het werktuig hoort in de TC of de toestellenlijst van de terminal te 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
 - De prioriteit waarmee de TC procesdata en zijn statusbericht stuurt, verschilt per terminal; de FB filtert vanaf
   0.6 op 3, 5, 6 en 7 (in 0.5 het statusbericht enkel op 6 en 7: op de Fendt kwam er dan niets binnen).
-- `maxFilters` (vanaf 0.11 standaard **5**): op de Fendt kwam met 14 filterregels enkel de eerste binnen (de status),
+- `maxFilters` (vanaf 0.15 standaard **16**; 0.11 tot 0.14: 5). Met andere rijen in de HW-config van de proxy kwam met 14
+  filterregels enkel de eerste binnen; met één rij `1FFFFFFF`/`1FFFFFFF` werken ze allemaal (zie Hardware). Oud:
   met 5 alles. De eerste 5 regels zijn wat de Fendt nodig heeft: status (prioriteit 3), procesdata aan ons (prioriteit 3), TP.CM,
   NACK aan ons en (vanaf 0.12) procesdata aan ons met prioriteit 6; ETP.CM (enkel voor > 1785 bytes) is regel 6. Een terminal die andere prioriteiten gebruikt, heeft een groter `maxFilters` nodig (tot 14).
 - Meetopdrachten op afstand en min/max-drempels worden aanvaard maar niet gebruikt (enkel tijd en verandering).

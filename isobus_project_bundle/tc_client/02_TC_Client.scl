@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.14 (2026-12-01)
+//  TC_Client versie 0.15 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,8 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.15 – 2026-12-01 – de grens van 5 filters lag aan de rijen in de HW-config van de proxy: met één rij
+//  (mask 1FFFFFFF, verificatie 1FFFFFFF) werken alle runtime-filters. maxFilters standaard terug 16.
 //  Versie 0.14 – 2026-12-01 – Anedo: TC Status 1CCBFFF7 (prioriteit 7) viel buiten de 5 filters → hing in toestand 5.
 //  Ingang tcPriority (van ISO_Network 0.10): regel 0 en 1 met die prioriteit; verandert ze, dan opnieuw aanmelden.
 //  Versie 0.13 – 2026-12-01 – na de overdracht kwam niets meer aan ons (lastTcMsg 16#51): ook procesdata van de TC aan
@@ -52,10 +54,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.14'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.15'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.14
-//tc_client versie 0.14 (2026-12-01)
+VERSION : 0.15
+//tc_client versie 0.15 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -65,7 +67,7 @@ VERSION : 0.14
    END_VAR
 
 BEGIN
-	// tc_client versie 0.14 (2026-12-01)
+	// tc_client versie 0.15 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -74,10 +76,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.14'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.15'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.14
-//tc_client versie 0.14 (2026-12-01)
+VERSION : 0.15
+//tc_client versie 0.15 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -90,7 +92,7 @@ VERSION : 0.14
    END_VAR
 
 BEGIN
-	// tc_client versie 0.14 (2026-12-01)
+	// tc_client versie 0.15 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -103,12 +105,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.14'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.15'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.14
-//tc_client versie 0.14 (2026-12-01)
+VERSION : 0.15
+//tc_client versie 0.15 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -130,7 +132,7 @@ VERSION : 0.14
       nameFunctionInstance : Byte := 0;
       nameDeviceClass : Byte := 0;
       restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw aanmelden; T#0S = blijven staan
-      maxFilters : USInt := 5;   // hoogstens zoveel ontvangstfilters (vanaf 0.11 standaard 5: meer werkte niet op de Fendt)
+      maxFilters : USInt := 16;   // hoogstens zoveel ontvangstfilters (vanaf 0.15 weer 16: proxy met één rij 1FFFFFFF/1FFFFFFF, zie README)
    END_VAR
 
    VAR_OUTPUT
@@ -262,7 +264,7 @@ VERSION : 0.14
 
 
 BEGIN
-	// tc_client versie 0.14 (2026-12-01)
+	// tc_client versie 0.15 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -347,7 +349,8 @@ BEGIN
 	            #filters[#i].messageId := 16#0;
 	        END_FOR;
 	        // vanaf 0.11: het nodige eerst. Op de CM CAN van de Fendt kwam met 14 regels enkel regel 0 binnen,
-	        // met 5 regels alles (maxFilters, standaard 5).
+	        // met 5 regels alles. Oorzaak: andere rijen in de HW-config van de proxy; met één rij 1FFFFFFF/1FFFFFFF
+	        // werken alle 16 (vanaf 0.15 maxFilters standaard 16).
 	        #prioId := SHL(IN := BYTE_TO_DWORD(#prioUse), N := 26);   // vanaf 0.14: prioriteit van ISO_Network
 	        #filters[0].messageId := #prioId OR 16#00CBFF00 OR BYTE_TO_DWORD(#tcUse);   // status van de TC (Fendt 3, Anedo 7)
 	        #filters[1].messageId := #prioId OR 16#00CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons

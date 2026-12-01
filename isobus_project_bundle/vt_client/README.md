@@ -51,6 +51,19 @@ IF "VT_Io".in.Start.onPress THEN #startCmd := TRUE; END_IF;
 ```
 
 Hardware en proxies zoals in `vt_test_project` (receive proxy 2 voor VT-verkeer, één transmit proxy).
+
+### HW-config van de receive proxy (getest 2026-12-01)
+
+*Receive and process all messages* = **No**, met **één** filterrij die niets doorlaat, zodat enkel de runtime-filters
+van de FB gelden:
+
+| Format | Bit mask for ID | Message type | Bit verification of ID |
+|---|---|---|---|
+| All | `1FFFFFFF` | All | `1FFFFFFF` |
+
+Stonden er in de proxy nog andere rijen, dan werkten maar enkele runtime-filters (bij TC_Client met 14 enkel de eerste).
+Met deze ene rij werken alle 16.
+
 De FB zet 7 ID-filters: naast die van de testclient ook TP.DT van de VT naar ons (lange ingevoerde teksten).
 
 ## Wat er gebeurt
