@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network versie 0.4 (2026-12-01)
+//  ISO_Network versie 0.5 (2026-12-01)
 //  Zoekt de adressen op de ISOBUS en houdt ze bij, los van VT_Client en TC_Client:
 //    - vraagt bij de start (en op verzoek) alle adresclaims op (Request PGN 0xEE00 vanaf het
 //      nuladres 16#FE, dus zonder eigen adres) en luistert daarna naar elke Address Claimed;
@@ -11,6 +11,8 @@
 //      eerste vrije adres van 128 tot 247; claimt een ander toestel dat adres, dan kiest hij een nieuw.
 //  Eigen receive proxy (alles ontvangen, zonder filter) en eigen transmit proxy.
 //  Vereist: Siemens-bibliotheek LCan en 01_NET_Types.udt.
+//  Versie 0.5 – 2026-12-01 – adressen sprongen naar 16#FF en terug: de uitgangen veranderen nu enkel na een
+//  volledige zoekronde (toestand 4), en elk frame van de VT (niet enkel VT Status) houdt hem in leven.
 //  Versie 0.4 – 2026-12-01 – ignoreRcvFilter (standaard FALSE): met TRUE ontving de CM CAN niets (rcvStatus 16#7002),
 //  met FALSE ontvangt een proxy met Receive and process all messages = Yes alles (getest met CAN_IdSpy).
 //  Versie 0.3 – 2026-11-30 – uitgangen tcFound, ecuFound, fileServerFound; vrij adres voor de andere blokken
@@ -21,10 +23,10 @@
 // =====================================================================
 
 FUNCTION "NET_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.4'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.5'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.4
-//iso_network versie 0.4 (2026-12-01)
+VERSION : 0.5
+//iso_network versie 0.5 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -34,7 +36,7 @@ VERSION : 0.4
    END_VAR
 
 BEGIN
-	// iso_network versie 0.4 (2026-12-01)
+	// iso_network versie 0.5 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -43,12 +45,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ISO_Network"
-TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.4'
+TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.5'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.4
-//iso_network versie 0.4 (2026-12-01)
+VERSION : 0.5
+//iso_network versie 0.5 (2026-12-01)
 //Elke cyclus aanroepen, vóór VT_Client. vtAddress = 16#FF zolang er geen VT gevonden is.
    VAR_INPUT
       enable : Bool;   // TRUE = actief, positieve flank = (her)start met een lege tabel
@@ -129,11 +131,16 @@ VERSION : 0.4
       cand : Byte;
       taken : Bool;
       own : Bool;
+      nVt : Byte;
+      nTc : Byte;
+      nTecu : Byte;
+      nFs : Byte;
+      nCount : Int;
    END_VAR
 
 
 BEGIN
-	// iso_network versie 0.4 (2026-12-01)
+	// iso_network versie 0.5 (2026-12-01)
 	#now := TIME_TCK();
 
 	REGION Start en opnieuw zoeken
@@ -217,6 +224,9 @@ BEGIN
 	        #pf := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 16));
 	        #ps := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 8));
 	        #sa := DWORD_TO_BYTE(#rcv.messageId);
+	        IF #vtFound AND #sa = #vtAddress THEN
+	            #tVtStatus := #now;   // elk frame van de VT houdt hem in leven (een VT Status kan in een volle buffer verloren gaan)
+	        END_IF;
 
 	        // ---- Address Claimed (PGN 0xEE00): NAME in byte 0..7
 	        IF #pf = 16#EE AND #sa < 16#FE THEN
@@ -314,40 +324,55 @@ BEGIN
 	END_REGION
 
 	REGION Adressen kiezen
+	    // eerst in tijdelijke variabelen; de uitgangen veranderen pas na een volledige zoekronde (st = 4),
+	    // zodat ze tijdens het opnieuw zoeken niet even 16#FF worden
 	    #oldVt := #vtAddress;
-	    #vtAddress := 16#FF;
-	    #tcAddress := 16#FF;
-	    #tecuAddress := 16#FF;
-	    #fileServerAddress := 16#FF;
-	    #nodeCount := 0;
+	    #nVt := 16#FF;
+	    #nTc := 16#FF;
+	    #nTecu := 16#FF;
+	    #nFs := 16#FF;
+	    #nCount := 0;
 	    // eerst instantie 0, dan de eerste die gevonden werd
 	    FOR #i := 0 TO 31 DO
 	        IF #nodes[#i].used THEN
-	            #nodeCount := #nodeCount + 1;
-	            IF #nodes[#i].isVt AND #nodes[#i].functionInstance = 0 AND #vtAddress = 16#FF THEN
-	                #vtAddress := #nodes[#i].address;
+	            #nCount := #nCount + 1;
+	            IF #nodes[#i].isVt AND #nodes[#i].functionInstance = 0 AND #nVt = 16#FF THEN
+	                #nVt := #nodes[#i].address;
 	            END_IF;
-	            IF #nodes[#i].functionCode = 130 AND #nodes[#i].functionInstance = 0 AND #tcAddress = 16#FF THEN
-	                #tcAddress := #nodes[#i].address;
+	            IF #nodes[#i].functionCode = 130 AND #nodes[#i].functionInstance = 0 AND #nTc = 16#FF THEN
+	                #nTc := #nodes[#i].address;
 	            END_IF;
-	            IF #nodes[#i].functionCode = 134 AND #tecuAddress = 16#FF THEN
-	                #tecuAddress := #nodes[#i].address;
+	            IF #nodes[#i].functionCode = 134 AND #nTecu = 16#FF THEN
+	                #nTecu := #nodes[#i].address;
 	            END_IF;
-	            IF #nodes[#i].functionCode = 61 AND #fileServerAddress = 16#FF THEN
-	                #fileServerAddress := #nodes[#i].address;
+	            IF #nodes[#i].functionCode = 61 AND #nFs = 16#FF THEN
+	                #nFs := #nodes[#i].address;
 	            END_IF;
 	        END_IF;
 	    END_FOR;
 	    FOR #i := 0 TO 31 DO
 	        IF #nodes[#i].used THEN
-	            IF #nodes[#i].isVt AND #vtAddress = 16#FF THEN
-	                #vtAddress := #nodes[#i].address;
+	            IF #nodes[#i].isVt AND #nVt = 16#FF THEN
+	                #nVt := #nodes[#i].address;
 	            END_IF;
-	            IF #nodes[#i].functionCode = 130 AND #tcAddress = 16#FF THEN
-	                #tcAddress := #nodes[#i].address;
+	            IF #nodes[#i].functionCode = 130 AND #nTc = 16#FF THEN
+	                #nTc := #nodes[#i].address;
 	            END_IF;
 	        END_IF;
 	    END_FOR;
+	    IF #st = 4 THEN
+	        #vtAddress := #nVt;
+	        #tcAddress := #nTc;
+	        #tecuAddress := #nTecu;
+	        #fileServerAddress := #nFs;
+	        #nodeCount := #nCount;
+	    ELSIF NOT #ready THEN   // uit of eerste zoekronde nog bezig
+	        #vtAddress := 16#FF;
+	        #tcAddress := 16#FF;
+	        #tecuAddress := 16#FF;
+	        #fileServerAddress := 16#FF;
+	        #nodeCount := 0;
+	    END_IF;
 	    #vtFound := #vtAddress <> 16#FF;
 	    #tcFound := #tcAddress <> 16#FF;
 	    #ecuFound := #tecuAddress <> 16#FF;

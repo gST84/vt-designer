@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network-datatypes versie 0.3 (2026-11-30), horen bij ISO_Network 0.3 en 0.4
+//  ISO_Network-datatypes versie 0.3 (2026-11-30), horen bij ISO_Network 0.3 tot 0.5
 //  Eerst importeren.
 //  Versie 0.3 – 2026-11-30 – typeNetDiag: addressChanges.
 //  Versie 0.2 – 2026-11-30 – typeNetNode: name heet nu isoName (name is gereserveerd in TIA).

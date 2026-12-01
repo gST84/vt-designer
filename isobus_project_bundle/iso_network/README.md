@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.4)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.5)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -14,7 +14,9 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
   verstuurd vanaf het nuladres `16#FE`, dus zonder eigen adres. Daarna verzamelt hij `collectTime`
   (1,5 s) de antwoorden en blijft hij elke Address Claimed volgen (ook een toestel dat van adres wisselt).
 - Een VT herkent hij aan functie 29 in zijn NAME én aan zijn VT Status. Een gemiste claim is dus geen probleem.
-- Stuurt de VT `vtLostTime` (3 s) geen VT Status meer, dan wist hij de tabel en zoekt hij opnieuw.
+- Stuurt de VT `vtLostTime` (3 s) geen enkel frame meer, dan wist hij de tabel en zoekt hij opnieuw.
+- De adresuitgangen veranderen enkel na een volledige zoekronde (vanaf 0.5): tijdens het opnieuw zoeken houden ze
+  hun waarde, ze springen dus niet even naar 16#FF.
 - Uitgangen: `vtAddress`, `tcAddress` (functie 130), `tecuAddress` (134), `fileServerAddress` (61),
   16#FF = niet gevonden; `vtFound`, `tcFound`, `ecuFound`, `fileServerFound`, `ready`, `nodeCount`, de tabel
   `nodes[0..31]` met per toestel adres, NAME, fabrikant, functie en instantie.
