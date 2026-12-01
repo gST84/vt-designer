@@ -1,4 +1,4 @@
-# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.1)
+# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.2)
 
 Ontvangt de berichten van de tractor-ECU (TECU) en zet ze in `"typeIsoTractor"`: motor, wiel- en grondsnelheid,
 Machine Selected Speed, achter- en voorhef, aftakassen, aux-ventielen, positie en richting. Zoals VT_Client en
@@ -25,7 +25,8 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
 
 - **Eigen receive proxy** (niet die van VT_Client, TC_Client of ISO_Network) met *Receive and process all messages*
   = **No**: het blok zet zelf 10 tot 16 filters (exacte ID's van de tractor-ECU).
-- De index in de proxytabel van TIA staat in **hex**: "12 hex" = `rxProxyIndex := 16#12`.
+- De index in de proxytabel van TIA staat in **hex**: "14 hex" = `rxProxyIndex := 16#14`. Geef nooit
+  de index van een andere proxy (bv. die van TC_Client): het blok overschrijft dan het filter van dat blok.
 - **Doorvoer:** de LCan-receive-FB geeft 1 frame per 2 aanroepen. De tractor stuurt ongeveer 100 tot 160 frames/s
   (10 berichten van 100 ms plus de ventielen). Bij een cyclus van 10 ms haal je er maar 50: roep het blok daarom aan
   in een **cyclische interrupt-OB van 2 tot 5 ms** (bv. OB30). `diag.rxPerSecond` toont wat er binnenkomt.
@@ -37,7 +38,7 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
                 tecuAddress  := "ISO_Network_DB".tecuAddress,   // of 16#FF: zelf zoeken
                 canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                 hwIdCmCan    := <systeemconstante CM CAN>,
-                rxProxyIndex := 16#12,
+                rxProxyIndex := 16#14,
                 tractor      := "TractorData".tractor,
                 rxProxyIn    := "EcuRcvIn",
                 rxProxyOut   := "EcuRcvOut");
