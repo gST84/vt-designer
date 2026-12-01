@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.8
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.9
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie

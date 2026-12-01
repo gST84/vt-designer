@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.8 (2026-12-01)
+//  TC_Client versie 0.9 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,7 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.9 – 2026-12-01 – compileerfout: hulpvariabele #en heet nu #active (EN is gereserveerd in TIA).
 //  Versie 0.8 – 2026-12-01 – opgekuist: de TC wordt niet meer zelf gezocht (dat doet ISO_Network); tcAddress = 16#FF
 //  betekent wachten. Nooit meer alles ontvangen (ignoreRcvFilterSetting altijd FALSE); ownClaim claimt na het filter.
 //  Weg: toestanden 3, 4, 8, diag.tcDiscovered, devicesSeen, tcResearches.
@@ -39,10 +40,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.8'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.9'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.8
-//tc_client versie 0.8 (2026-12-01)
+VERSION : 0.9
+//tc_client versie 0.9 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -52,7 +53,7 @@ VERSION : 0.8
    END_VAR
 
 BEGIN
-	// tc_client versie 0.8 (2026-12-01)
+	// tc_client versie 0.9 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -61,10 +62,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.8'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.9'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.8
-//tc_client versie 0.8 (2026-12-01)
+VERSION : 0.9
+//tc_client versie 0.9 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -77,7 +78,7 @@ VERSION : 0.8
    END_VAR
 
 BEGIN
-	// tc_client versie 0.8 (2026-12-01)
+	// tc_client versie 0.9 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -90,12 +91,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.8'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.9'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.8
-//tc_client versie 0.8 (2026-12-01)
+VERSION : 0.9
+//tc_client versie 0.9 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //het adres geclaimd heeft (VT_Client.running). Zonder VT_Client: ownClaim = TRUE, enable vrij.
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -254,13 +255,13 @@ VERSION : 0.8
       c1 : Int;
       c2 : Int;
       autoRestart : Bool;
-      en : Bool;   // enable en een gekend tcAddress
+      active : Bool;   // enable en een gekend tcAddress
       addrChange : Bool;
    END_VAR
 
 
 BEGIN
-	// tc_client versie 0.8 (2026-12-01)
+	// tc_client versie 0.9 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -272,20 +273,20 @@ BEGIN
 
 	    // na een fout (9xx): na restartDelay vanzelf opnieuw aanmelden (tError = laatste cyclus zonder fout)
 	    // niet na 909 (adres verloren aan een toestel met voorrang): dan blijft hij staan (ISO 11783-5)
-	    #en := #enable AND #tcAddress <> 16#FF;   // zonder TC-adres (ISO_Network nog niet klaar) niets doen
-	    #autoRestart := #en AND #edgeEnable AND #st >= 900 AND #st <> 909 AND #restartDelay > T#0S
+	    #active := #enable AND #tcAddress <> 16#FF;   // zonder TC-adres (ISO_Network nog niet klaar) niets doen
+	    #autoRestart := #active AND #edgeEnable AND #st >= 900 AND #st <> 909 AND #restartDelay > T#0S
 	                    AND "TCC_Elapsed"(since := #tError, now := #now) >= #restartDelay;
 	    IF #autoRestart THEN
 	        #diag.restarts := #diag.restarts + 1;   // blijft staan
 	        #diag.lastError := #st;
 	    END_IF;
 	    // tcAddress van buiten (bv. ISO_Network) veranderd tijdens het werken: opnieuw aanmelden op het nieuwe adres
-	    #addrChange := #en AND #edgeEnable AND #tcAddress <> #tcUse AND #st >= 5 AND #st < 900;
+	    #addrChange := #active AND #edgeEnable AND #tcAddress <> #tcUse AND #st >= 5 AND #st < 900;
 	    IF #addrChange THEN
 	        #diag.tcAddressChanges := #diag.tcAddressChanges + 1;   // blijft staan
 	    END_IF;
 
-	    IF (#en AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
+	    IF (#active AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
 	        #diag.stateText := '';
 	        #diag.tcStatusCount := 0;
 	        #diag.ctsCount := 0;
@@ -330,7 +331,7 @@ BEGIN
 	        #statusOn := FALSE;
 	        #sendDefaults := FALSE;
 	        #ctrl.connected := FALSE;
-	    ELSIF NOT #en THEN
+	    ELSIF NOT #active THEN
 	        #st := 0;
 	        #claimed := FALSE;
 	        #q.count := 0;
@@ -338,7 +339,7 @@ BEGIN
 	        #statusOn := FALSE;
 	        #ctrl.connected := FALSE;
 	    END_IF;
-	    #edgeEnable := #en;
+	    #edgeEnable := #active;
 	END_REGION
 
 	REGION Ontvangstfilter (eigen receive proxy voor TC-verkeer)

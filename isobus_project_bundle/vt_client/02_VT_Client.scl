@@ -1,5 +1,5 @@
 // =====================================================================
-//  VT_Client versie 0.18 (2026-12-01)
+//  VT_Client versie 0.19 (2026-12-01)
 //  VT_Client: S7-1500 + ET 200SP CM CAN als ISOBUS-werkset, met PLC-interface.
 //  Laadt de object pool (in delen) en houdt daarna de tabellen van de door de
 //  VT Designer gegenereerde DB "VT_Io" gelijk met het scherm:
@@ -11,6 +11,7 @@
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_VTC_Types.udt.
 //  Staat los van vt_test_project (eigen namen VTC_…/typeVtc…).
+//  Versie 0.19 – 2026-12-01 – compileerfout: hulpvariabele #en heet nu #active (EN is gereserveerd in TIA).
 //  Versie 0.18 – 2026-12-01 – opgekuist: de VT wordt niet meer zelf gezocht (dat doet ISO_Network); vtAddress = 16#FF
 //  betekent wachten. Nooit meer alles ontvangen (ignoreRcvFilterSetting altijd FALSE). Weg: toestanden 3-6,
 //  testingang useRuntimeFilter, automatisch gevonden andere adressen (otherAddress1/2 blijven), diag.vtDiscovered,
@@ -47,10 +48,10 @@
 // =====================================================================
 
 FUNCTION "VTC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.18'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.19'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.18
-//vt_client versie 0.18 (2026-12-01)
+VERSION : 0.19
+//vt_client versie 0.19 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -60,7 +61,7 @@ VERSION : 0.18
    END_VAR
 
 BEGIN
-	// vt_client versie 0.18 (2026-12-01)
+	// vt_client versie 0.19 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -69,10 +70,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "VTC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.18'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.19'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.18
-//vt_client versie 0.18 (2026-12-01)
+VERSION : 0.19
+//vt_client versie 0.19 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -85,7 +86,7 @@ VERSION : 0.18
    END_VAR
 
 BEGIN
-	// vt_client versie 0.18 (2026-12-01)
+	// vt_client versie 0.19 (2026-12-01)
 	IF #q.count >= 32 THEN
 	    #VTC_Push := FALSE;
 	ELSE
@@ -98,12 +99,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "VT_Client"
-TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.18'
+TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.19'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.18
-//vt_client versie 0.18 (2026-12-01)
+VERSION : 0.19
+//vt_client versie 0.19 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "VT_IoMap"(). enable = TRUE start: filter zetten,
 //address claim, wachten op de VT, pool uploaden. Daarna running = TRUE en volgt het scherm "VT_Io".
    VAR_INPUT
@@ -198,7 +199,7 @@ VERSION : 0.18
       memTries : Int;   // Get Memory verstuurd bij deze aanmelding
       tError : Time;   // tijdstip van de fout (voor restartDelay)
       autoRestart : Bool;   // opnieuw starten na restartDelay
-      en : Bool;   // enable en een gekend vtAddress
+      active : Bool;   // enable en een gekend vtAddress
       hwResp : Bool;
       eopResp : Bool;
       resync : Bool;   // alle waarden opnieuw naar de VT sturen
@@ -271,7 +272,7 @@ VERSION : 0.18
 
 
 BEGIN
-	// vt_client versie 0.18 (2026-12-01)
+	// vt_client versie 0.19 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idVtCmd := 16#1CE70000 OR SHL(IN := BYTE_TO_DWORD(#vtUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -280,17 +281,17 @@ BEGIN
 	    #haveMsg := FALSE;
 
 	    // na een fout (9xx): na restartDelay vanzelf opnieuw aanmelden (tError = laatste cyclus zonder fout)
-	    #en := #enable AND #vtAddress <> 16#FF;   // zonder VT-adres (ISO_Network nog niet klaar) niets doen
-	    #autoRestart := #en AND #edgeEnable AND #st >= 900 AND #restartDelay > T#0S
+	    #active := #enable AND #vtAddress <> 16#FF;   // zonder VT-adres (ISO_Network nog niet klaar) niets doen
+	    #autoRestart := #active AND #edgeEnable AND #st >= 900 AND #restartDelay > T#0S
 	                    AND "VTC_Elapsed"(since := #tError, now := #now) >= #restartDelay;
 
 	    // vtAddress van buiten (bv. ISO_Network) veranderd tijdens het werken: opnieuw aanmelden op het nieuwe adres
-	    #addrChange := #en AND #edgeEnable AND #vtAddress <> #vtUse AND #st >= 10 AND #st < 900;
+	    #addrChange := #active AND #edgeEnable AND #vtAddress <> #vtUse AND #st >= 10 AND #st < 900;
 	    IF #addrChange THEN
 	        #diag.vtAddressChanges := #diag.vtAddressChanges + 1;
 	    END_IF;
 
-	    IF (#en AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
+	    IF (#active AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
 	        #keepRestarts := #diag.restarts;
 	        #keepError := #diag.lastError;
 	        #keepChanges := #diag.vtAddressChanges;
@@ -331,13 +332,13 @@ BEGIN
 	        #txExec := FALSE;
 	        #diag.vtSeen := FALSE;
 	        #diag.onScreen := FALSE;
-	    ELSIF NOT #en THEN
+	    ELSIF NOT #active THEN
 	        #st := 0;
 	        #q.count := 0;
 	        #tpState := 0;
 	        #rxTpState := 0;
 	    END_IF;
-	    #edgeEnable := #en;
+	    #edgeEnable := #active;
 	END_REGION
 
 	REGION Ontvangstfilter (receive proxy voor VT-verkeer)
