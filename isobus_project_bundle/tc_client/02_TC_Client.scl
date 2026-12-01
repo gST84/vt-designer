@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.11 (2026-12-01)
+//  TC_Client versie 0.12 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,9 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.12 – 2026-12-01 – 907 na de overdracht: het antwoord van de TC kwam niet binnen. Regel 4 is nu procesdata
+//  aan ons met prioriteit 6 (18CB..), ETP.CM schuift naar regel 5. Diag: tcMsgCount, lastTcMsg, lastTcPrio.
+//  Wachttijd op het antwoord op de overdracht 10 s → 30 s.
 //  Versie 0.11 – 2026-12-01 – veldtest Fendt: met 14 filterregels kwam enkel regel 0 (status) binnen, het
 //  versieantwoord (regel 4) niet; met maxFilters 5 wel (tcVersion 3). Nu de 5 nodige regels eerst
 //  (status, procesdata, TP.CM, NACK, ETP.CM aan ons) en maxFilters standaard 5.
@@ -45,10 +48,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.11'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.12'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.11
-//tc_client versie 0.11 (2026-12-01)
+VERSION : 0.12
+//tc_client versie 0.12 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -58,7 +61,7 @@ VERSION : 0.11
    END_VAR
 
 BEGIN
-	// tc_client versie 0.11 (2026-12-01)
+	// tc_client versie 0.12 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -67,10 +70,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.11'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.12'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.11
-//tc_client versie 0.11 (2026-12-01)
+VERSION : 0.12
+//tc_client versie 0.12 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -83,7 +86,7 @@ VERSION : 0.11
    END_VAR
 
 BEGIN
-	// tc_client versie 0.11 (2026-12-01)
+	// tc_client versie 0.12 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -96,12 +99,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.11'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.12'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.11
-//tc_client versie 0.11 (2026-12-01)
+VERSION : 0.12
+//tc_client versie 0.12 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -252,7 +255,7 @@ VERSION : 0.11
 
 
 BEGIN
-	// tc_client versie 0.11 (2026-12-01)
+	// tc_client versie 0.12 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -341,14 +344,14 @@ BEGIN
 	        #filters[1].messageId := 16#0CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons
 	        #filters[2].messageId := 16#1CEC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // TP.CM aan ons (CTS, EoMA, abort)
 	        #filters[3].messageId := 16#18E80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // NACK aan ons
-	        #filters[4].messageId := 16#1CC80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // ETP.CM aan ons (beschrijving > 1785 bytes)
+	        #filters[4].messageId := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons, prioriteit 6 (vanaf 0.12)
+	        #filters[5].messageId := 16#1CC80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // ETP.CM aan ons (enkel voor een beschrijving > 1785 bytes)
 	        // andere prioriteiten (andere terminals): enkel met maxFilters > 5
-	        #filters[5].messageId := 16#18E8FF00 OR BYTE_TO_DWORD(#tcUse);
 	        #filters[6].messageId := 16#14CBFF00 OR BYTE_TO_DWORD(#tcUse);
 	        #filters[7].messageId := 16#18CBFF00 OR BYTE_TO_DWORD(#tcUse);
 	        #filters[8].messageId := 16#1CCBFF00 OR BYTE_TO_DWORD(#tcUse);
 	        #filters[9].messageId := 16#14CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[10].messageId := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
+	        #filters[10].messageId := 16#18E8FF00 OR BYTE_TO_DWORD(#tcUse);
 	        #filters[11].messageId := 16#1CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
 	        #filters[12].messageId := 16#18EC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
 	        #filters[13].messageId := 16#18C80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
@@ -439,6 +442,9 @@ BEGIN
 	                    #msg[#i] := #rxData[#i];
 	                END_FOR;
 	                #haveMsg := TRUE;
+	                #diag.tcMsgCount := #diag.tcMsgCount + 1;
+	                #diag.lastTcMsg := #rxData[0];
+	                #diag.lastTcPrio := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 26)) AND 16#07;
 	            END_IF;
 
 	        ELSIF #pf = 16#EC AND #ps = #myAddress AND #sa = #tcUse THEN
@@ -933,7 +939,7 @@ BEGIN
 	                ELSE
 	                    #st := 906;
 	                END_IF;
-	            ELSIF "TCC_Elapsed"(since := #tState, now := #now) > T#10S THEN
+	            ELSIF "TCC_Elapsed"(since := #tState, now := #now) > T#30S THEN
 	                #st := 907;
 	            END_IF;
 

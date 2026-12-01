@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.11
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.12
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -132,6 +132,9 @@ te testen: het werktuig hoort in de TC of de toestellenlijst van de terminal te 
 - De prioriteit waarmee de TC procesdata en zijn statusbericht stuurt, verschilt per terminal; de FB filtert vanaf
   0.6 op 3, 5, 6 en 7 (in 0.5 het statusbericht enkel op 6 en 7: op de Fendt kwam er dan niets binnen).
 - `maxFilters` (vanaf 0.11 standaard **5**): op de Fendt kwam met 14 filterregels enkel de eerste binnen (de status),
-  met 5 alles. De eerste 5 regels zijn wat de Fendt nodig heeft: status (prioriteit 3), procesdata aan ons, TP.CM,
-  NACK en ETP.CM aan ons. Een terminal die andere prioriteiten gebruikt, heeft een groter `maxFilters` nodig (tot 14).
+  met 5 alles. De eerste 5 regels zijn wat de Fendt nodig heeft: status (prioriteit 3), procesdata aan ons (prioriteit 3), TP.CM,
+  NACK aan ons en (vanaf 0.12) procesdata aan ons met prioriteit 6; ETP.CM (enkel voor > 1785 bytes) is regel 6. Een terminal die andere prioriteiten gebruikt, heeft een groter `maxFilters` nodig (tot 14).
 - Meetopdrachten op afstand en min/max-drempels worden aanvaard maar niet gebruikt (enkel tijd en verandering).
+
+- Vanaf 0.12: `diag.lastTcMsg` = eerste byte van het laatste procesdatabericht van de TC aan ons (16#11 label,
+  16#51 geheugen, 16#71 antwoord op de overdracht, 16#91 activeren), `lastTcPrio` de prioriteit, `tcMsgCount` het aantal.
