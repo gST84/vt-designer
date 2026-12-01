@@ -1,4 +1,4 @@
-# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.3)
+# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.4)
 
 Ontvangt de berichten van de tractor-ECU (TECU) en zet ze in `"typeIsoTractor"`: motor, wiel- en grondsnelheid,
 Machine Selected Speed, achter- en voorhef, aftakassen, aux-ventielen, positie en richting. Zoals VT_Client en
@@ -6,7 +6,8 @@ TC_Client doet één blok alles: receive proxy, ontvangstfilter, diagnose en her
 Het decoderen gebeurt met `ISO_TractorDecode` (map `tia_isobus_decoder`) als multi-instance, dus met dezelfde
 datatypes en schaling als de decoder.
 
-Het blok luistert enkel: het heeft geen eigen adres en geen transmit proxy nodig.
+Vanaf 0.4 kan het blok ook **opdrachten sturen** (hef, aftakas, aux-ventielen): zie "Opdrachten aan de tractor".
+Daarvoor is een eigen transmit proxy nodig en het adres dat ISO_Network claimt.
 
 | Bestand | Inhoud |
 |---|---|
@@ -43,7 +44,13 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
                 rxProxyIndex := 16#14,
                 tractor      := "TractorData".tractor,
                 rxProxyIn    := "EcuRcvIn",
-                rxProxyOut   := "EcuRcvOut");
+                rxProxyOut   := "EcuRcvOut",
+                // vanaf 0.4, opdrachten (laat commandEnable FALSE als je enkel wil lezen):
+                commandEnable := "HefVrijgave" AND "ISO_Network_DB".addressReady,
+                myAddress    := "ISO_Network_DB".freeAddress,
+                cmd          := "TractorData".cmd,          // "typeEcuCommand"
+                txProxyIn    := "EcuSendIn",
+                txProxyOut   := "EcuSendOut");
 
 IF "ECU_Client_DB".receiving AND "TractorData".tractor.wheelSpeed.stat.valid THEN
     #snelheid := "TractorData".tractor.wheelSpeed.speed;   // zie tia_isobus_decoder/README.md voor de velden
@@ -82,3 +89,30 @@ het adres, dan zet het blok het filter opnieuw (`diag.addressChanges`).
 - Nog niet in de CODESYS-export van de designer.
 - Opdrachten naar de tractor (hef, aftakas, ventielen) zitten er niet in. TIM vraagt een authenticatie met
   AEF-certificaten; de gewone opdrachten van ISO 11783-7 kunnen later als optie.
+
+## Opdrachten aan de tractor (vanaf 0.4, ISO 11783-7 klasse 3)
+
+| PGN | Opdracht | Uit `cmd` |
+|---|---|---|
+| 65090 (FE42) Hitch and PTO Commands | hefpositie voor/achter, aftakastoerental, in/uit, 540/1000, economy | `rearHitch`, `frontHitch`, `rearPto`, `frontPto` |
+| 65072 + n (FE30 + n) Auxiliary Valve n Command | debiet, blokkeren/uitschuiven/intrekken/zweven, fail-safe | `auxValve[n]` |
+
+- Enkel wat `enable` heeft gaat mee; de rest van het bericht is "geen opdracht" (16#FF / 2#11).
+- Elke `cmdPeriod` (100 ms) opnieuw, met prioriteit `cmdPriority` (3), vanaf ons adres `myAddress`. Het adres moet
+  geclaimd zijn (ISO_Network met `claimAddress`), anders negeert de tractor ons.
+- **Stoppen** = `commandEnable` of `enable` FALSE: dan stuurt het blok niets meer en laat de tractor de controle na
+  zijn time-out los. Er gaat geen apart "stop"-bericht.
+- **Terugkoppeling:** de tractor meldt in zijn eigen statusberichten wat hij doet. In `tractor.rearHitch` /
+  `frontHitch` / `rearPto` / `frontPto` staan `limitStatus` en `exitCode` (waarom hij een opdracht niet of niet meer
+  volgt); in `tractor.auxValveFlow[n]` het debiet. Diag: `cmdFrames`, `cmdLate` (cyclus te traag), `cmdSendErrors`,
+  `cmdSendStatus`.
+- Doorvoer: 1 frame per ongeveer 3 cycli. Met hef + aftakas en 4 ventielen = 5 frames per 100 ms: roep het blok aan in
+  een cyclische OB van 2 tot 5 ms (zoals voor het ontvangen al nodig is).
+
+**Of de tractor ze aanneemt, is niet zeker.** Een tractor voert opdrachten van een werktuig enkel uit als hij
+klasse 3 ondersteunt én de bestuurder het toelaat. Fabrikanten (ook Fendt) vragen daarvoor vaak een AEF-gecertificeerd
+werktuig (TIM); een ongecertificeerd werktuig wordt dan genegeerd of geweigerd (`exitCode`). Test eerst met de
+tractor stil en de hef zonder last, en houd een noodstop bij de hand.
+
+> **Veiligheid:** het blok stuurt wat in `cmd` staat. Je eigen logica beslist wanneer dat veilig is (vrijgave door de
+> bestuurder, stilstand, zicht op het werktuig).
