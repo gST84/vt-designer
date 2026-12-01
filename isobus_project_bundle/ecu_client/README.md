@@ -1,4 +1,4 @@
-# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.4)
+# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.5)
 
 Ontvangt de berichten van de tractor-ECU (TECU) en zet ze in `"typeIsoTractor"`: motor, wiel- en grondsnelheid,
 Machine Selected Speed, achter- en voorhef, aftakassen, aux-ventielen, positie en richting. Zoals VT_Client en
@@ -9,11 +9,13 @@ datatypes en schaling als de decoder.
 Vanaf 0.4 kan het blok ook **opdrachten sturen** (hef, aftakas, aux-ventielen): zie "Opdrachten aan de tractor".
 Daarvoor is een eigen transmit proxy nodig en het adres dat ISO_Network claimt.
 
+Vanaf 0.5 leest het blok ook de **verlichting** van de tractor (Lighting Command): zie "Verlichting".
+
 | Bestand | Inhoud |
 |---|---|
 | `../tia_isobus_decoder/01_ISO_Types.udt` | `typeIsoTractor` en zijn delen |
 | `../tia_isobus_decoder/02_ISO_TractorDecode.scl` | FB `ISO_TractorDecode` en zijn FC's |
-| `01_ECU_Types.udt` | `typeEcuDiag` |
+| `01_ECU_Types.udt` | `typeEcuDiag`, `typeEcuCommand`, `typeEcuLights` |
 | `02_ECU_Client.scl` | FB `ECU_Client` en FC `ECU_Elapsed` |
 
 ## Importeren
@@ -87,8 +89,7 @@ het adres, dan zet het blok het filter opnieuw (`diag.addressChanges`).
 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
 - Nog niet in de CODESYS-export van de designer.
-- Opdrachten naar de tractor (hef, aftakas, ventielen) zitten er niet in. TIM vraagt een authenticatie met
-  AEF-certificaten; de gewone opdrachten van ISO 11783-7 kunnen later als optie.
+- De bitvolgorde van het Lighting Command (zie "Verlichting") is nog niet nagekeken op de Fendt.
 
 ## Opdrachten aan de tractor (vanaf 0.4, ISO 11783-7 klasse 3)
 
@@ -116,3 +117,35 @@ tractor stil en de hef zonder last, en houd een noodstop bij de hand.
 
 > **Veiligheid:** het blok stuurt wat in `cmd` staat. Je eigen logica beslist wanneer dat veilig is (vrijgave door de
 > bestuurder, stilstand, zicht op het werktuig).
+
+## Verlichting (vanaf 0.5)
+
+De tractor stuurt het **Lighting Command** (PGN 65089, 16#FE41; op de Fendt `0CFE419A`, ongeveer 1 keer per seconde)
+naar de werktuigen: welke lampen aan moeten. Dat werkt al met **contact aan en motor uit**. ECU_Client zet het in de
+uitgang `lights` (`"typeEcuLights"`), zodat PLC-uitgangen de lampen van de tractor kunnen volgen:
+
+```
+"LampWerkAchter" := "ECU_Client_DB".lights.valid AND "ECU_Client_DB".lights.rearLowWork;
+"Zwaailicht"     := "ECU_Client_DB".lights.valid AND "ECU_Client_DB".lights.beacon;
+```
+
+- Elke lamp heeft 2 bits: 00 = uit, 01 = aan, 11 = geen info. Een Bool is TRUE bij 01.
+- `lights.valid` valt weg als er langer dan `timeoutSlow` (3 s) geen Lighting Command kwam; `diag.lightsFrames` telt ze.
+- Het filter gebruikt `priority` (Fendt: 3). Daardoor is `auxValveCount` nu max. 5 (samen 16 filters).
+
+| Byte | bits 1-2 | bits 3-4 | bits 5-6 | bits 7-8 |
+|---|---|---|---|---|
+| 0 | highBeam | lowBeam | alternateHead | daytimeRunning |
+| 1 | leftTurn | rightTurn | beacon | frontFog |
+| 2 | leftStop | rightStop | centerStop | backUp |
+| 3 | tractorMarker | implementMarker | tractorClearance | implementClearance |
+| 4 | rearHighWork | rearLowWork | undersideWork | rearFog |
+| 5 | frontHighWork | frontLowWork | sideHighWork | sideLowWork |
+| 6 | implLeftForward | implRightForward | implOem1 | implOem2 |
+| 7 | implRearWork | implLeftFacing | implRightFacing | dataRequest |
+
+**Nakijken:** de volgorde komt uit ISO 11783-7 en is nog niet op de tractor getest. Zet één lamp aan en uit en kijk
+welke 2 bits in `lights.raw` wisselen. Klopt een lamp niet, geef dan `raw` door met welke lamp aan stond.
+
+Lighting Data (PGN 65088, het antwoord van een werktuig op `dataRequest`) stuurt het blok nog niet; dat is niet nodig
+om de lampen te volgen.
