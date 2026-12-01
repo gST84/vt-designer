@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.9)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.10)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -70,6 +70,7 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
                ...);
 
 "TC_Client_DB"(enable    := "ISO_Network_DB".addressReady AND "ISO_Network_DB".tcFound,
+               tcPriority := "ISO_Network_DB".tcPriority,   // vanaf ISO_Network 0.10 / TC_Client 0.14
                myAddress := "ISO_Network_DB".freeAddress,
                tcAddress := "ISO_Network_DB".tcAddress,
                ...);
@@ -87,3 +88,17 @@ verandert. Valt `vtFound` of `addressReady` weg, dan stoppen ze en starten ze op
   in de eerste seconden kan `tcAddress` nog FB zijn en daarna naar F7 gaan; TC_Client meldt zich dan opnieuw aan.
   Vanaf 0.7 blijft de laatste bron van TC Status 6 s gelden, ook als de tabel bij een nieuwe zoekronde gewist wordt
   (anders sprong `tcAddress` even naar FB en begon TC_Client opnieuw).
+
+## Filter in de HW-config (aanbevolen, getest op de Anedo)
+
+*Receive and process all messages* = **No**, met deze rijen (mask-bit 1 = moet overeenkomen):
+
+| Bit mask | Bit verification | Laat door |
+|---|---|---|
+| `00FF0000` | `00EE0000` | adresclaims |
+| `00FF0000` | `00EA0000` | Requests |
+| `00FFFF00` | `00E6FF00` | VT Status |
+| `00FFFF00` | `00CBFF00` | TC Status |
+
+Zo krijgt de FB enkel wat hij nodig heeft en mist hij niets meer (zonder filter las hij een fractie van de bus).
+Laat `rescanInterval` op T#0S: met T#1S zocht hij onophoudelijk opnieuw.

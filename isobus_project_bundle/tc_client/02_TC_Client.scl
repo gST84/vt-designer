@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.13 (2026-12-01)
+//  TC_Client versie 0.14 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,8 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.14 – 2026-12-01 – Anedo: TC Status 1CCBFFF7 (prioriteit 7) viel buiten de 5 filters → hing in toestand 5.
+//  Ingang tcPriority (van ISO_Network 0.10): regel 0 en 1 met die prioriteit; verandert ze, dan opnieuw aanmelden.
 //  Versie 0.13 – 2026-12-01 – na de overdracht kwam niets meer aan ons (lastTcMsg 16#51): ook procesdata van de TC aan
 //  iedereen (niet de status, byte 0 = FE) verwerken; filterregel 0 laat die al door.
 //  Versie 0.12 – 2026-12-01 – 907 na de overdracht: het antwoord van de TC kwam niet binnen. Regel 4 is nu procesdata
@@ -50,10 +52,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.13'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.14'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.13
-//tc_client versie 0.13 (2026-12-01)
+VERSION : 0.14
+//tc_client versie 0.14 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -63,7 +65,7 @@ VERSION : 0.13
    END_VAR
 
 BEGIN
-	// tc_client versie 0.13 (2026-12-01)
+	// tc_client versie 0.14 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -72,10 +74,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.13'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.14'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.13
-//tc_client versie 0.13 (2026-12-01)
+VERSION : 0.14
+//tc_client versie 0.14 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -88,7 +90,7 @@ VERSION : 0.13
    END_VAR
 
 BEGIN
-	// tc_client versie 0.13 (2026-12-01)
+	// tc_client versie 0.14 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -101,18 +103,19 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.13'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.14'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.13
-//tc_client versie 0.13 (2026-12-01)
+VERSION : 0.14
+//tc_client versie 0.14 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
    VAR_INPUT
       enable : Bool;   // TRUE = verbinden met de TC, positieve flank = (her)start
       myAddress : Byte := 16#90;   // ons bronadres (zelfde als VT_Client)
+      tcPriority : Byte := 3;   // prioriteit van de TC ("ISO_Network_DB".tcPriority; Fendt 3, Anedo 7) - vanaf 0.14
       tcAddress : Byte := 16#FF;   // adres van de task controller ("ISO_Network_DB".tcAddress); 16#FF = wachten tot het gekend is
       canStatus : Byte;   // statusbyte van de CM CAN
       hwIdCmCan : HW_IO;   // hardware-ID van de CM CAN (systeemconstante)
@@ -210,6 +213,8 @@ VERSION : 0.13
       staleAcks : UDInt;   // End of Message Ack genegeerd (oud of niet voor dit bericht)
       sendTimeouts : UDInt;   // frame na 1 s zonder done/error opgegeven
       tcUse : Byte;   // gebruikt TC-adres (tcAddress bij de start)
+      prioUse : Byte := 3;   // gebruikte prioriteit (tcPriority bij de start)
+      prioId : DWord;   // prioriteit als bits 26..28 van de identifier
       rcvOn : Bool;
       tError : Time;   // laatste cyclus zonder fout (voor restartDelay)
    END_VAR
@@ -257,7 +262,7 @@ VERSION : 0.13
 
 
 BEGIN
-	// tc_client versie 0.13 (2026-12-01)
+	// tc_client versie 0.14 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -276,7 +281,7 @@ BEGIN
 	        #diag.lastError := #st;
 	    END_IF;
 	    // tcAddress van buiten (bv. ISO_Network) veranderd tijdens het werken: opnieuw aanmelden op het nieuwe adres
-	    #addrChange := #active AND #edgeEnable AND #tcAddress <> #tcUse AND #st >= 5 AND #st < 900;
+	    #addrChange := #active AND #edgeEnable AND (#tcAddress <> #tcUse OR (#tcPriority AND 16#07) <> #prioUse) AND #st >= 5 AND #st < 900;
 	    IF #addrChange THEN
 	        #diag.tcAddressChanges := #diag.tcAddressChanges + 1;   // blijft staan
 	    END_IF;
@@ -313,6 +318,7 @@ BEGIN
 	        #isoName[6] := SHL(IN := #nameDeviceClass AND 16#7F, N := 1);
 	        #isoName[7] := 16#20;
 	        #tcUse := #tcAddress;
+	        #prioUse := #tcPriority AND 16#07;
 	        #st := 1;
 	        #q.head := 0;
 	        #q.count := 0;
@@ -342,8 +348,9 @@ BEGIN
 	        END_FOR;
 	        // vanaf 0.11: het nodige eerst. Op de CM CAN van de Fendt kwam met 14 regels enkel regel 0 binnen,
 	        // met 5 regels alles (maxFilters, standaard 5).
-	        #filters[0].messageId := 16#0CCBFF00 OR BYTE_TO_DWORD(#tcUse);   // status van de TC (Fendt: prioriteit 3)
-	        #filters[1].messageId := 16#0CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons
+	        #prioId := SHL(IN := BYTE_TO_DWORD(#prioUse), N := 26);   // vanaf 0.14: prioriteit van ISO_Network
+	        #filters[0].messageId := #prioId OR 16#00CBFF00 OR BYTE_TO_DWORD(#tcUse);   // status van de TC (Fendt 3, Anedo 7)
+	        #filters[1].messageId := #prioId OR 16#00CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons
 	        #filters[2].messageId := 16#1CEC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // TP.CM aan ons (CTS, EoMA, abort)
 	        #filters[3].messageId := 16#18E80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // NACK aan ons
 	        #filters[4].messageId := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons, prioriteit 6 (vanaf 0.12)
