@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.12 (2026-12-01)
+//  TC_Client versie 0.13 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,8 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.13 – 2026-12-01 – na de overdracht kwam niets meer aan ons (lastTcMsg 16#51): ook procesdata van de TC aan
+//  iedereen (niet de status, byte 0 = FE) verwerken; filterregel 0 laat die al door.
 //  Versie 0.12 – 2026-12-01 – 907 na de overdracht: het antwoord van de TC kwam niet binnen. Regel 4 is nu procesdata
 //  aan ons met prioriteit 6 (18CB..), ETP.CM schuift naar regel 5. Diag: tcMsgCount, lastTcMsg, lastTcPrio.
 //  Wachttijd op het antwoord op de overdracht 10 s → 30 s.
@@ -48,10 +50,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.12'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.13'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.12
-//tc_client versie 0.12 (2026-12-01)
+VERSION : 0.13
+//tc_client versie 0.13 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -61,7 +63,7 @@ VERSION : 0.12
    END_VAR
 
 BEGIN
-	// tc_client versie 0.12 (2026-12-01)
+	// tc_client versie 0.13 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -70,10 +72,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.12'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.13'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.12
-//tc_client versie 0.12 (2026-12-01)
+VERSION : 0.13
+//tc_client versie 0.13 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -86,7 +88,7 @@ VERSION : 0.12
    END_VAR
 
 BEGIN
-	// tc_client versie 0.12 (2026-12-01)
+	// tc_client versie 0.13 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -99,12 +101,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.12'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.13'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.12
-//tc_client versie 0.12 (2026-12-01)
+VERSION : 0.13
+//tc_client versie 0.13 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -255,7 +257,7 @@ VERSION : 0.12
 
 
 BEGIN
-	// tc_client versie 0.12 (2026-12-01)
+	// tc_client versie 0.13 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -437,7 +439,7 @@ BEGIN
 	                #tTcStatus := #now;
 	                #tcStatusByte := #rxData[4];
 	                #ctrl.taskActive := (#rxData[4] AND 16#01) <> 0;
-	            ELSIF #ps = #myAddress THEN
+	            ELSIF #ps = #myAddress OR #ps = 16#FF THEN   // vanaf 0.13 ook aan iedereen (antwoord op de overdracht?)
 	                FOR #i := 0 TO 7 DO
 	                    #msg[#i] := #rxData[#i];
 	                END_FOR;
