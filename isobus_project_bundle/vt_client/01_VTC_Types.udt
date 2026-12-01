@@ -1,5 +1,5 @@
 // =====================================================================
-//  VT_Client-datatypes versie 0.9 (2026-12-01), horen bij VT_Client 0.18 tot 0.21
+//  VT_Client-datatypes versie 0.9 (2026-12-01), horen bij VT_Client 0.18 tot 0.22
 //  VT_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeVtc…), zodat dit naast vt_test_project in hetzelfde project kan staan.
 //  Versie 0.9 – 2026-12-01 – typeVtcDiag: vtDiscovered, devicesSeen en vtResearches weg (geen zoeken meer).

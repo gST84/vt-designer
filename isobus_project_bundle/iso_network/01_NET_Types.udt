@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network-datatypes versie 0.4 (2026-12-01), horen bij ISO_Network 0.6 tot 0.10
+//  ISO_Network-datatypes versie 0.4 (2026-12-01), horen bij ISO_Network 0.6 tot 0.11
 //  Eerst importeren.
 //  Versie 0.4 – 2026-12-01 – typeNetDiag: claimsSent, requestsAnswered, tcStatusSeen, lastTcStatusFrom; typeNetNode: isTc.
 //  Versie 0.3 – 2026-11-30 – typeNetDiag: addressChanges.

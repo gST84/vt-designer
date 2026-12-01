@@ -24,6 +24,7 @@ Na een wijziging in de designer: de drie geëxporteerde bestanden samen opnieuw 
 "VT_Client_DB"(enable       := "VtEnable" AND "ISO_Network_DB".addressReady AND "ISO_Network_DB".vtFound,
                myAddress    := "ISO_Network_DB".freeAddress,   // geclaimd door ISO_Network
                vtAddress    := "ISO_Network_DB".vtAddress,   // 16#FF = wachten tot ISO_Network de VT kent
+               vtPriority   := "ISO_Network_DB".vtPriority,  // vanaf 0.22: prioriteit van de VT (standaard 7)
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
                rxProxyIndex := 2,

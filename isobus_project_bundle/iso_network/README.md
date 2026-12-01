@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.10)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.11)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -65,6 +65,7 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
                  txProxyIn  := "NetSendIn", txProxyOut := "NetSendOut");
 
 "VT_Client_DB"(enable    := "VtEnable" AND "ISO_Network_DB".vtFound AND "ISO_Network_DB".addressReady,
+               vtPriority := "ISO_Network_DB".vtPriority,   // vanaf ISO_Network 0.11 / VT_Client 0.22
                myAddress := "ISO_Network_DB".freeAddress,
                vtAddress := "ISO_Network_DB".vtAddress,
                ...);
