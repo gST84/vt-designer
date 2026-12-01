@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.8)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.9)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -36,6 +36,10 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
     kiest hij een nieuw adres (`addressConflict`) en claimt dat. `diag.claimsSent` telt de claims.
   - Met `claimAddress := FALSE` claimt hij niet (alleen als een ander blok dat doet) en hangt `addressReady` niet
     van de claim af.
+- **answerClaim** (vanaf 0.9): deze FB leest maar 1 frame per 2 cycli uit een proxy die alles ontvangt en mist
+  daardoor Requests. Op de Anedo vroeg de VT onze claim op (`18EA9026 00 EE 00`), kreeg geen antwoord en brak de
+  pooloverdracht af ("UT unexpectedly terminated the connection"). Koppel daarom `answerClaim` aan
+  `"VT_Client_DB".claimRequest` (vanaf VT_Client 0.21): wat VT_Client ziet, beantwoordt ISO_Network in de volgende cyclus.
 - Een claim met onze eigen NAME (ook een echo) ziet hij niet als conflict.
 
 ## Hardware
@@ -55,6 +59,7 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 "ISO_Network_DB"(enable       := TRUE,
                  myAddress    := 16#90,      // gewenst adres; met autoAddress enkel als het vrij is
                  claimAddress := TRUE,       // vanaf 0.6: ISO_Network claimt het adres voor VT en TC
+                 answerClaim  := "VT_Client_DB".claimRequest,   // vanaf 0.9: Request die VT_Client zag
                  canStatus  := "PLC_1.CM CAN_1.CAN transparent.Status",
                  rxProxyIn  := "NetRcvIn",  rxProxyOut := "NetRcvOut",
                  txProxyIn  := "NetSendIn", txProxyOut := "NetSendOut");

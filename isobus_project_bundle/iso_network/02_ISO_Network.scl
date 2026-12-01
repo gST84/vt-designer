@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network versie 0.8 (2026-12-01)
+//  ISO_Network versie 0.9 (2026-12-01)
 //  Zoekt de adressen op de ISOBUS en houdt ze bij, los van VT_Client en TC_Client:
 //    - vraagt bij de start (en op verzoek) alle adresclaims op (Request PGN 0xEE00 vanaf het
 //      nuladres 16#FE, dus zonder eigen adres) en luistert daarna naar elke Address Claimed;
@@ -11,6 +11,8 @@
 //      eerste vrije adres van 128 tot 247; claimt een ander toestel dat adres, dan kiest hij een nieuw.
 //  Eigen receive proxy (alles ontvangen, zonder filter) en eigen transmit proxy.
 //  Vereist: Siemens-bibliotheek LCan en 01_NET_Types.udt.
+//  Versie 0.9 – 2026-12-01 – ingang answerClaim (van VT_Client.claimRequest): op de Anedo vroeg de VT onze claim op en
+//  zag deze FB dat niet; zonder antwoord brak de VT de pooloverdracht af.
 //  Versie 0.8 – 2026-12-01 – 182 zoekrondes in enkele minuten: de FB leest maar 1 frame per 2 cycli en zag de VT
 //  daardoor soms 3 s niet. vtLostTime nu 10 s, en een stille VT wist de tabel niet meer (enkel opnieuw vragen).
 //  Versie 0.7 – 2026-12-01 – tcAddress sprong na een nieuwe zoekronde even naar FB (tabel gewist, TC Status nog niet
@@ -32,10 +34,10 @@
 // =====================================================================
 
 FUNCTION "NET_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.8'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.9'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.8
-//iso_network versie 0.8 (2026-12-01)
+VERSION : 0.9
+//iso_network versie 0.9 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -45,7 +47,7 @@ VERSION : 0.8
    END_VAR
 
 BEGIN
-	// iso_network versie 0.8 (2026-12-01)
+	// iso_network versie 0.9 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -54,12 +56,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ISO_Network"
-TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.8'
+TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.9'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.8
-//iso_network versie 0.8 (2026-12-01)
+VERSION : 0.9
+//iso_network versie 0.9 (2026-12-01)
 //Elke cyclus aanroepen, vóór VT_Client. vtAddress = 16#FF zolang er geen VT gevonden is.
    VAR_INPUT
       enable : Bool;   // TRUE = actief, positieve flank = (her)start met een lege tabel
@@ -72,6 +74,7 @@ VERSION : 0.8
       rescanInterval : Time := T#0S;   // ook periodiek opnieuw zoeken; T#0S = enkel bij start, rescan of VT kwijt
       vtLostTime : Time := T#10S;   // zo lang geen frame van vtAddress → opnieuw zoeken (tabel blijft)
       collectTime : Time := T#1500MS;   // zo lang na de vraag antwoorden verzamelen voor ready
+      answerClaim : Bool;   // TRUE = onze claim opnieuw sturen (VT_Client.claimRequest: een Request die wij misten) - vanaf 0.9
       claimAddress : Bool := TRUE;   // TRUE = freeAddress zelf claimen met onze NAME (dan hoeven VT_Client en TC_Client dat niet)
       nameFunction : Byte := 129;   // NAME: functie (zelfde als VT_Client/TC_Client)
       nameFunctionInstance : Byte := 0;   // NAME: functie-instantie
@@ -164,7 +167,7 @@ VERSION : 0.8
 
 
 BEGIN
-	// iso_network versie 0.8 (2026-12-01)
+	// iso_network versie 0.9 (2026-12-01)
 	#now := TIME_TCK();
 	// onze NAME (ISO 11783-5), zoals VT_Client en TC_Client: industriegroep 2, niet zelfconfigureerbaar
 	#isoName[0] := DWORD_TO_BYTE(UDINT_TO_DWORD(#ownIdentity));
@@ -350,6 +353,7 @@ BEGIN
 	            END_IF;
 
 	        // ---- Request for Address Claimed (PGN 0xEA00, gevraagd 0x00EE00) aan iedereen of aan ons
+	        //      (deze FB ziet niet elk frame: VT_Client meldt het ook via answerClaim)
 	        ELSIF #pf = 16#EA AND (#ps = 16#FF OR (#ps = #addrUse AND #addrUse <> 16#FF))
 	              AND #rxData[0] = 16#00 AND #rxData[1] = 16#EE AND #rxData[2] = 16#00 THEN
 	            IF #claimAddress AND #claimSentOnce THEN
@@ -528,6 +532,10 @@ BEGIN
 	    END_IF;
 	    #freeAddress := #addrUse;
 	    // na een wissel 1 s uit, zodat VT_Client en TC_Client (enable := ... AND addressReady) opnieuw starten
+	    IF #answerClaim AND #claimAddress AND #claimSentOnce THEN   // Request gezien door VT_Client (vanaf 0.9)
+	        #claimSend := TRUE;
+	        #diag.requestsAnswered := #diag.requestsAnswered + 1;
+	    END_IF;
 	    // ---- het adres zelf claimen (claimAddress): nieuw adres → Address Claimed, na 250 ms zonder tegenclaim geclaimd
 	    IF #claimAddress AND #enable AND #addrUse <> 16#FF AND #addrUse <> #claimedAddr THEN
 	        #claimedAddr := #addrUse;

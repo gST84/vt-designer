@@ -61,6 +61,8 @@ De FB zet 7 ID-filters: naast die van de testclient ook TP.DT van de VT naar ons
   `ISO_Network` (vanaf 0.6, `claimAddress := TRUE`); zijn `addressReady` gaat pas aan als de claim geldt. Een
   Request for Address Claimed laat de FB aan ISO_Network over, andere verzoeken aan ons krijgen een NACK. Na de
   update in TIA: rechtsklik op de aanroep › *Update block call* (ingangen weg).
+- **claimRequest** (vanaf 0.21): één cyclus TRUE als VT_Client een Request for Address Claimed aan ons of aan
+  iedereen ziet. Koppel die aan `answerClaim` van ISO_Network, anders kan de VT de verbinding verbreken.
 - **PLC → scherm:** alleen wat veranderd is, als Change Numeric Value, Change String Value, Hide/Show Object
   of Change Active Mask. Per getal of tekst hoogstens om de `minInterval` (standaard 100 ms), en hoogstens
   `maxPerCycle` opdrachten per cyclus.
