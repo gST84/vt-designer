@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.5)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.6)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -17,7 +17,7 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 - Stuurt de VT `vtLostTime` (3 s) geen enkel frame meer, dan wist hij de tabel en zoekt hij opnieuw.
 - De adresuitgangen veranderen enkel na een volledige zoekronde (vanaf 0.5): tijdens het opnieuw zoeken houden ze
   hun waarde, ze springen dus niet even naar 16#FF.
-- Uitgangen: `vtAddress`, `tcAddress` (functie 130), `tecuAddress` (134), `fileServerAddress` (61),
+- Uitgangen: `vtAddress`, `tcAddress` (functie 130, bij voorkeur wie TC Status stuurt), `tecuAddress` (134), `fileServerAddress` (61),
   16#FF = niet gevonden; `vtFound`, `tcFound`, `ecuFound`, `fileServerFound`, `ready`, `nodeCount`, de tabel
   `nodes[0..31]` met per toestel adres, NAME, fabrikant, functie en instantie.
 - **Vrij adres voor onze werkset** (`autoAddress` = TRUE): na de eerste zoekronde kiest hij `myAddress` als niemand
@@ -25,9 +25,17 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
   `addressReady` wordt TRUE zodra het gekozen is. Claimt later een ander toestel dat adres, dan kiest hij een nieuw
   (`addressConflict`, `diag.addressChanges`) en zet hij `addressReady` 1 s uit: VT_Client en TC_Client stoppen dan en
   melden zich opnieuw aan op het nieuwe adres.
-- Onze eigen claims (van VT_Client/TC_Client) herkent hij aan de identiteit en fabrikant in de NAME: zet
-  `ownIdentity` en `ownManufacturer` gelijk aan `nameIdentity` en `nameManufacturer` van VT_Client
-  (standaard 12345 en 0).
+- **Adresclaim** (vanaf 0.6, `claimAddress` = TRUE): ISO_Network claimt `freeAddress` zelf met één NAME voor de
+  hele werkset (ISO 11783-5); VT_Client (vanaf 0.20) en TC_Client (vanaf 0.10) claimen niet meer. De NAME komt uit
+  `ownIdentity`, `ownManufacturer`, `nameFunction` (129), `nameFunctionInstance` en `nameDeviceClass`.
+  - bij een nieuw adres: Address Claimed sturen en 250 ms wachten, dan `addressClaimed`; `addressReady` gaat pas
+    daarna aan;
+  - een Request for Address Claimed (aan iedereen of aan ons) beantwoordt hij met onze claim (`diag.requestsAnswered`);
+  - claimt een ander toestel ons adres: is onze NAME lager, dan verdedigt hij het adres (opnieuw claimen), anders
+    kiest hij een nieuw adres (`addressConflict`) en claimt dat. `diag.claimsSent` telt de claims.
+  - Met `claimAddress := FALSE` claimt hij niet (alleen als een ander blok dat doet) en hangt `addressReady` niet
+    van de claim af.
+- Een claim met onze eigen NAME (ook een echo) ziet hij niet als conflict.
 
 ## Hardware
 
@@ -43,8 +51,9 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 ## Aanroepen (vóór VT_Client en TC_Client)
 
 ```
-"ISO_Network_DB"(enable     := TRUE,
-                 myAddress  := 16#90,      // gewenst adres; met autoAddress enkel als het vrij is
+"ISO_Network_DB"(enable       := TRUE,
+                 myAddress    := 16#90,      // gewenst adres; met autoAddress enkel als het vrij is
+                 claimAddress := TRUE,       // vanaf 0.6: ISO_Network claimt het adres voor VT en TC
                  canStatus  := "PLC_1.CM CAN_1.CAN transparent.Status",
                  rxProxyIn  := "NetRcvIn",  rxProxyOut := "NetRcvOut",
                  txProxyIn  := "NetSendIn", txProxyOut := "NetSendOut");
@@ -54,7 +63,7 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
                vtAddress := "ISO_Network_DB".vtAddress,
                ...);
 
-"TC_Client_DB"(enable    := "VT_Client_DB".running AND "ISO_Network_DB".tcFound,
+"TC_Client_DB"(enable    := "ISO_Network_DB".addressReady AND "ISO_Network_DB".tcFound,
                myAddress := "ISO_Network_DB".freeAddress,
                tcAddress := "ISO_Network_DB".tcAddress,
                ...);
@@ -66,5 +75,7 @@ verandert. Valt `vtFound` of `addressReady` weg, dan stoppen ze en starten ze op
 ## Nog na te kijken
 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
-- Nog niet in de CODESYS-export van de designer.
-- Later kan deze FB ook de adresclaim van de werkset overnemen (nu doen VT_Client en TC_Client dat elk zelf).
+- In de CODESYS-export van de designer vanaf 0.6 (vertaald uit deze bron).
+- Op de Fendt hebben FB en F7 allebei functie 130. Vanaf 0.6 kiest hij voor `tcAddress` eerst het toestel dat een
+  TC Status stuurt (`nodes[].isTc`, `diag.tcStatusSeen`, `diag.lastTcStatusFrom`), dus F7. De status komt om de 2 s:
+  in de eerste seconden kan `tcAddress` nog FB zijn en daarna naar F7 gaan; TC_Client meldt zich dan opnieuw aan.

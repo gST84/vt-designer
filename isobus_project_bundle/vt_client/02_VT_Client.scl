@@ -1,5 +1,5 @@
 // =====================================================================
-//  VT_Client versie 0.19 (2026-12-01)
+//  VT_Client versie 0.20 (2026-12-01)
 //  VT_Client: S7-1500 + ET 200SP CM CAN als ISOBUS-werkset, met PLC-interface.
 //  Laadt de object pool (in delen) en houdt daarna de tabellen van de door de
 //  VT Designer gegenereerde DB "VT_Io" gelijk met het scherm:
@@ -11,6 +11,9 @@
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_VTC_Types.udt.
 //  Staat los van vt_test_project (eigen namen VTC_…/typeVtc…).
+//  Versie 0.20 – 2026-12-01 – ISO_Network claimt het adres (claimAddress): de eigen Address Claim (toestanden 10-11),
+//  het antwoord op Request for Address Claimed en de NAME-ingangen zijn weg (de NAME staat nu in ISO_Network).
+//  enable := ISO_Network.addressReady AND vtFound. Andere verzoeken aan ons krijgen nog een NACK.
 //  Versie 0.19 – 2026-12-01 – compileerfout: hulpvariabele #en heet nu #active (EN is gereserveerd in TIA).
 //  Versie 0.18 – 2026-12-01 – opgekuist: de VT wordt niet meer zelf gezocht (dat doet ISO_Network); vtAddress = 16#FF
 //  betekent wachten. Nooit meer alles ontvangen (ignoreRcvFilterSetting altijd FALSE). Weg: toestanden 3-6,
@@ -48,10 +51,10 @@
 // =====================================================================
 
 FUNCTION "VTC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.19'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - vt_client 0.20'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.19
-//vt_client versie 0.19 (2026-12-01)
+VERSION : 0.20
+//vt_client versie 0.20 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -61,7 +64,7 @@ VERSION : 0.19
    END_VAR
 
 BEGIN
-	// vt_client versie 0.19 (2026-12-01)
+	// vt_client versie 0.20 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -70,10 +73,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "VTC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.19'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - vt_client 0.20'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.19
-//vt_client versie 0.19 (2026-12-01)
+VERSION : 0.20
+//vt_client versie 0.20 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -86,7 +89,7 @@ VERSION : 0.19
    END_VAR
 
 BEGIN
-	// vt_client versie 0.19 (2026-12-01)
+	// vt_client versie 0.20 (2026-12-01)
 	IF #q.count >= 32 THEN
 	    #VTC_Push := FALSE;
 	ELSE
@@ -99,12 +102,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "VT_Client"
-TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.19'
+TITLE = 'ISOBUS VT-client met PLC-interface (VT_Io) - versie 0.20'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.19
-//vt_client versie 0.19 (2026-12-01)
+VERSION : 0.20
+//vt_client versie 0.20 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "VT_IoMap"(). enable = TRUE start: filter zetten,
 //address claim, wachten op de VT, pool uploaden. Daarna running = TRUE en volgt het scherm "VT_Io".
    VAR_INPUT
@@ -119,11 +122,6 @@ VERSION : 0.19
       minInterval : Time := T#100MS;   // minimum tijd tussen twee opdrachten voor hetzelfde getal of dezelfde tekst
       maxPerCycle : Int := 4;   // maximum aantal opdrachten per cyclus
       echoResponses : Bool := TRUE;   // Soft Key/Button Activation en VT Change Numeric Value beantwoorden met hetzelfde bericht
-      nameIdentity : UDInt := 12345;   // NAME: identiteitsnummer (21 bit), uniek per toestel van dezelfde fabrikant
-      nameManufacturer : UInt := 0;   // NAME: fabrikantcode (11 bit); 0 toont een terminal als "Reserved"
-      nameFunction : Byte := 129;   // NAME: functie (129 = bedieningselementen, 132 = machinebesturing)
-      nameFunctionInstance : Byte := 0;   // NAME: functie-instantie (0..31)
-      nameDeviceClass : Byte := 0;   // NAME: apparaatklasse (0 = niet-specifiek, 4 = zaai/plant, 6 = spuit, ...)
       otherAddress1 : Byte := 16#FF;   // nog een toestel dat ons verzoeken stuurt (bv. 16#2B); 16#FF = geen
       otherAddress2 : Byte := 16#FF;   // idem (bv. 16#F7)
       rxPerCycle : Int := 1;   // 1 = vaste handshake (1 frame per 2 cycli); 2..32 = zoveel frames per cyclus, elk meteen bevestigd (eerst testen)
@@ -168,8 +166,6 @@ VERSION : 0.19
       txState : Int;
       q : "typeVtcTxQueue";
       ff8 : Array[0..7] of Byte := [8(16#FF)];
-      isoName : Array[0..7] of Byte := [16#39, 16#30, 16#00, 16#00, 16#00, 16#81, 16#00, 16#20];   // 64-bit ISO NAME, bij elke (her)start uit de name…-ingangen
-      claimReq : Bool;   // Request for Address Claimed ontvangen: Address Claimed opnieuw sturen
       nackReq : Bool;   // ander verzoek aan ons ontvangen: NACK sturen
       nackSa : Byte;   // adres van wie het vroeg
       nackPgn : Array[0..2] of Byte;   // gevraagde PGN
@@ -179,7 +175,6 @@ VERSION : 0.19
       rqCount : UDInt;   // ontvangen verzoeken (Request, PGN 0xEA00)
       rqLastSa : Byte;   // adres van wie het laatste verzoek stuurde
       rqLastPgn : DWord;   // gevraagde PGN in het laatste verzoek
-      claimsSent : UDInt;   // Address Claimed op verzoek gestuurd
       nacksSent : UDInt;   // NACK gestuurd
       vtUse : Byte;   // gebruikt VT-adres (vtAddress bij de start)
       extra : Array[0..2] of Byte;   // adressen waarvan we verzoeken beantwoorden (otherAddress1/2; 16#FF = vrij)
@@ -272,7 +267,7 @@ VERSION : 0.19
 
 
 BEGIN
-	// vt_client versie 0.19 (2026-12-01)
+	// vt_client versie 0.20 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idVtCmd := 16#1CE70000 OR SHL(IN := BYTE_TO_DWORD(#vtUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -303,22 +298,9 @@ BEGIN
 	        #diag.restarts := #keepRestarts;   // blijven staan, ook na een herstart
 	        #diag.lastError := #keepError;
 	        #diag.vtAddressChanges := #keepChanges;
-	        #claimReq := FALSE;
 	        #nackReq := FALSE;
 	        #rqCount := 0;
-	        #claimsSent := 0;
 	        #nacksSent := 0;
-	        // NAME (ISO 11783-5): identiteit 21 bit, fabrikant 11 bit, ECU-instantie 0, functie-instantie,
-	        // functie, apparaatklasse, industriegroep 2 (landbouw), niet zelfconfigureerbaar
-	        #isoName[0] := DWORD_TO_BYTE(UDINT_TO_DWORD(#nameIdentity));
-	        #isoName[1] := DWORD_TO_BYTE(SHR(IN := UDINT_TO_DWORD(#nameIdentity), N := 8));
-	        #isoName[2] := DWORD_TO_BYTE(SHR(IN := UDINT_TO_DWORD(#nameIdentity), N := 16) AND 16#0000001F)
-	                       OR SHL(IN := WORD_TO_BYTE(UINT_TO_WORD(#nameManufacturer) AND 16#0007), N := 5);
-	        #isoName[3] := WORD_TO_BYTE(SHR(IN := UINT_TO_WORD(#nameManufacturer), N := 3));
-	        #isoName[4] := SHL(IN := #nameFunctionInstance AND 16#1F, N := 3);
-	        #isoName[5] := #nameFunction;
-	        #isoName[6] := SHL(IN := #nameDeviceClass AND 16#7F, N := 1);
-	        #isoName[7] := 16#20;
 	        #extra[0] := #otherAddress1;
 	        #extra[1] := #otherAddress2;
 	        #extra[2] := 16#FF;
@@ -409,7 +391,8 @@ BEGIN
 	        IF #setFilter.done AND "VTC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
 	            #filterExec := FALSE;
 	            #rxClear := TRUE;   // oude berichten uit de buffer
-	            #st := 10;
+	            #tState := #now;
+	            #st := 20;   // het adres is al geclaimd door ISO_Network
 	        ELSIF #setFilter.error OR "VTC_Elapsed"(since := #tState, now := #now) > T#5S THEN
 	            #diag.filterStatus := #setFilter.status;
 	            #filterExec := FALSE;
@@ -611,9 +594,8 @@ BEGIN
 	                #rqCount := #rqCount + 1;
 	                #rqLastSa := #sa;
 	                #rqLastPgn := SHL(IN := BYTE_TO_DWORD(#rxData[2]), N := 16) OR SHL(IN := BYTE_TO_DWORD(#rxData[1]), N := 8) OR BYTE_TO_DWORD(#rxData[0]);
-	                IF #rxData[0] = 16#00 AND #rxData[1] = 16#EE AND #rxData[2] = 16#00 THEN
-	                    #claimReq := TRUE;   // Request for Address Claimed
-	                ELSIF #ps = #myAddress THEN   // iets anders aan ons gevraagd: niet ondersteund
+	                // Request for Address Claimed beantwoordt ISO_Network; iets anders aan ons: NACK
+	                IF #ps = #myAddress AND NOT (#rxData[0] = 16#00 AND #rxData[1] = 16#EE AND #rxData[2] = 16#00) THEN   // iets anders aan ons gevraagd: niet ondersteund
 	                    #nackSa := #sa;
 	                    #nackPgn[0] := #rxData[0];
 	                    #nackPgn[1] := #rxData[1];
@@ -809,17 +791,6 @@ BEGIN
 
 	REGION Toestandsmachine
 	    CASE #st OF
-	        10:  // Address Claim: onze NAME op PGN 0xEE00 aan iedereen
-	            #ok := "VTC_Push"(id := 16#18EEFF00 OR BYTE_TO_DWORD(#myAddress), data := #isoName, q := #q);
-	            #tState := #now;
-	            #st := 11;
-
-	        11:  // wachten op eventuele conflicten
-	            IF "VTC_Elapsed"(since := #tState, now := #now) >= T#300MS THEN
-	                #tState := #now;
-	                #st := 20;
-	            END_IF;
-
 	        20:  // wachten op VT Status van de terminal
 	            IF #diag.vtSeen THEN
 	                #st := 30;
@@ -1199,13 +1170,7 @@ BEGIN
 	END_REGION
 
 	REGION Verzoeken beantwoorden (ISO 11783-5 en -3)
-	    IF #st >= 11 THEN   // ons adres is geclaimd
-	        IF #claimReq THEN   // Address Claimed aan iedereen
-	            IF "VTC_Push"(id := 16#18EEFF00 OR BYTE_TO_DWORD(#myAddress), data := #isoName, q := #q) THEN
-	                #claimReq := FALSE;
-	                #claimsSent := #claimsSent + 1;
-	            END_IF;
-	        END_IF;
+	    IF #st >= 20 THEN   // filter staat; ons adres claimt ISO_Network
 	        IF #nackReq THEN   // Acknowledgement (PGN 0xE800) aan iedereen: NACK voor de gevraagde PGN
 	            #d := #ff8;
 	            #d[0] := 16#01;
@@ -1286,7 +1251,6 @@ BEGIN
 	                #diag.stateText := 'uit';
 	            END_IF;
 	        1, 2: #diag.stateText := 'filter instellen';
-	        10, 11: #diag.stateText := 'address claim';
 	        20: #diag.stateText := 'wacht op VT Status';
 	        30, 40: #diag.stateText := 'Get Memory';
 	        45: #diag.stateText := 'Get Hardware';

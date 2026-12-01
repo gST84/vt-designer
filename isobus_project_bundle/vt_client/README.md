@@ -21,8 +21,8 @@ Na een wijziging in de designer: de drie geëxporteerde bestanden samen opnieuw 
 ## Aanroepen (elke cyclus, in deze volgorde)
 
 ```
-"VT_Client_DB"(enable       := "VtEnable",
-               myAddress    := 16#90,
+"VT_Client_DB"(enable       := "VtEnable" AND "ISO_Network_DB".addressReady AND "ISO_Network_DB".vtFound,
+               myAddress    := "ISO_Network_DB".freeAddress,   // geclaimd door ISO_Network
                vtAddress    := "ISO_Network_DB".vtAddress,   // 16#FF = wachten tot ISO_Network de VT kent
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
@@ -57,6 +57,10 @@ De FB zet 7 ID-filters: naast die van de testclient ook TP.DT van de VT naar ons
 - **Adressen** (vanaf 0.18): de VT wordt niet meer zelf gezocht. `vtAddress` komt van `ISO_Network`; zolang het
   16#FF is, wacht de FB ('wacht op vtAddress'). Verzoeken van een ander toestel (bv. de TC) beantwoordt hij via
   `otherAddress1/2`.
+- **Adresclaim** (vanaf 0.20): VT_Client claimt geen adres meer en heeft geen NAME-ingangen meer. Dat doet
+  `ISO_Network` (vanaf 0.6, `claimAddress := TRUE`); zijn `addressReady` gaat pas aan als de claim geldt. Een
+  Request for Address Claimed laat de FB aan ISO_Network over, andere verzoeken aan ons krijgen een NACK. Na de
+  update in TIA: rechtsklik op de aanroep › *Update block call* (ingangen weg).
 - **PLC → scherm:** alleen wat veranderd is, als Change Numeric Value, Change String Value, Hide/Show Object
   of Change Active Mask. Per getal of tekst hoogstens om de `minInterval` (standaard 100 ms), en hoogstens
   `maxPerCycle` opdrachten per cyclus.

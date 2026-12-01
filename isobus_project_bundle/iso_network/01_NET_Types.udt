@@ -1,6 +1,7 @@
 // =====================================================================
-//  ISO_Network-datatypes versie 0.3 (2026-11-30), horen bij ISO_Network 0.3 tot 0.5
+//  ISO_Network-datatypes versie 0.4 (2026-12-01), horen bij ISO_Network 0.6
 //  Eerst importeren.
+//  Versie 0.4 – 2026-12-01 – typeNetDiag: claimsSent, requestsAnswered, tcStatusSeen, lastTcStatusFrom; typeNetNode: isTc.
 //  Versie 0.3 – 2026-11-30 – typeNetDiag: addressChanges.
 //  Versie 0.2 – 2026-11-30 – typeNetNode: name heet nu isoName (name is gereserveerd in TIA).
 //  Versie 0.1 – 2026-11-30 – eerste versie.
@@ -21,19 +22,22 @@ VERSION : 0.2
       industryGroup : Byte;   // industriegroep (2 = landbouw)
       selfConfigurable : Bool;   // adres kan veranderen
       isVt : Bool;   // stuurt VT Status (PGN 0xE600, FE) of functie 29
+      isTc : Bool;   // stuurt TC Status (PGN 0xCB00 aan iedereen, commando 0xE) - vanaf ISO_Network 0.6
       claims : UInt;   // aantal ontvangen Address Claimed
    END_STRUCT;
 
 END_TYPE
 
 TYPE "typeNetDiag"
-VERSION : 0.3
+VERSION : 0.4
    STRUCT
       stateText : String[40];
       scans : UDInt;   // verstuurde vragen naar alle adresclaims
       claimsSeen : UDInt;   // ontvangen Address Claimed (PGN 0xEE00)
       vtStatusSeen : UDInt;   // ontvangen VT Status (alle VT's)
       lastVtStatusFrom : Byte;   // bron van de laatste VT Status
+      tcStatusSeen : UDInt;   // ontvangen TC Status (alle TC's) - vanaf ISO_Network 0.6
+      lastTcStatusFrom : Byte;   // bron van de laatste TC Status
       tableFull : Bool;   // meer dan 32 toestellen
       rxFrames : UDInt;
       txFrames : UDInt;
@@ -42,6 +46,8 @@ VERSION : 0.3
       sendTimeouts : UDInt;
       conflicts : UDInt;   // iemand anders claimde freeAddress met een andere NAME
       addressChanges : UDInt;   // keren dat een nieuw vrij adres gekozen werd na een conflict
+      claimsSent : UDInt;   // onze Address Claimed verstuurd (claimAddress)
+      requestsAnswered : UDInt;   // Request for Address Claimed beantwoord
       lastConflictName : Array[0..7] of Byte;
    END_STRUCT;
 

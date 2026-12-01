@@ -1,8 +1,8 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.9
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.10
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
-(ISO 11783-10). `TC_Client` doet dat voor de PLC, naast `VT_Client` (zelfde adres en NAME).
+(ISO 11783-10). `TC_Client` doet dat voor de PLC, naast `VT_Client` (zelfde adres en NAME, geclaimd door `ISO_Network`).
 
 | Bestand | Herkomst |
 |---|---|
@@ -36,10 +36,9 @@ Na een wijziging van het werktuig in de designer: de drie geëxporteerde bestand
 ## Aanroepen (elke cyclus, na VT_Client)
 
 ```
-"TC_Client_DB"(enable       := "VT_Client_DB".running,   // adres geclaimd door VT_Client
-               myAddress    := 16#90,
+"TC_Client_DB"(enable       := "ISO_Network_DB".addressReady AND "ISO_Network_DB".tcFound,   // adres geclaimd door ISO_Network
+               myAddress    := "ISO_Network_DB".freeAddress,
                tcAddress    := "ISO_Network_DB".tcAddress,   // 16#FF = wachten tot ISO_Network de TC kent
-               ownClaim     := FALSE,                    // TRUE zonder VT_Client, zie hieronder
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
                rxProxyIndex := 4,
@@ -72,20 +71,14 @@ END_FOR;
 "TC_Io".out.actual[1] := #gemetenDosis;   // in de eenheid van de instelwaarde, bv. L/ha
 ```
 
-Gebruik dezelfde NAME-ingangen als bij `VT_Client` (standaard zijn ze gelijk).
+De NAME-ingangen (`nameIdentity` …) gebruikt de FB enkel nog in de werktuigbeschrijving: zet ze gelijk aan die van
+`ISO_Network` (`ownIdentity`, `ownManufacturer`, `nameFunction` …; standaard zijn ze gelijk).
 
-### Zonder VT_Client
+### Adresclaim (vanaf 0.10)
 
-Een TC zonder VT (bv. een task controller op een robot) negeert berichten van een adres dat nooit geclaimd werd.
-Draait er geen `VT_Client`, zet dan `ownClaim := TRUE` en koppel `enable` niet aan `"VT_Client_DB".running`.
-`TC_Client` (vanaf 0.3) doet dan zelf het adresbeheer (ISO 11783-5):
-
-- bij het starten Address Claimed sturen met de NAME en 250 ms wachten;
-- Request for Address Claimed van de TC en van 0xFE beantwoorden, andere verzoeken aan ons met een NACK;
-- claimt een toestel met voorrang (lagere NAME) ons adres: Cannot Claim sturen en stoppen (909).
-
-Nooit `ownClaim := TRUE` samen met een draaiende `VT_Client`: dan beheren twee blokken hetzelfde adres. De
-filterlijst groeit naar 16 identifiers; neemt de CM CAN die niet over, het station even spanningsloos maken.
+`TC_Client` claimt geen adres meer: dat doet `ISO_Network` (vanaf 0.6) met één NAME voor de hele werkset. Ook
+zonder VT_Client (bv. enkel een task controller) volstaat dus `ISO_Network` met `claimAddress := TRUE`. De ingang
+`ownClaim` en fout 909 zijn weg; de FB zet altijd 14 filters.
 
 ## Problemen zoeken (vanaf versie 0.5)
 
@@ -99,13 +92,13 @@ Zoals bij VT_Client 0.16 (veldtest op een Fendt):
 - Het adres van de TC komt van ISO_Network. Zolang `tcAddress` 16#FF is, wacht de FB ('wacht op tcAddress'). Een
   nieuw `tcAddress` → opnieuw aanmelden (`tcAddressChanges`).
 - Na een fout (9xx) meldt de FB zich na `restartDelay` (standaard 5 s) vanzelf opnieuw aan; `restarts` en
-  `lastError` blijven staan. Niet na 909 (adres verloren).
+  `lastError` blijven staan.
 - Tijdens het sturen van de beschrijving staan hoogstens 48 van de 64 frames in de wachtrij, zodat het statusbericht
   er altijd tussen kan.
 
 ## Wat er gebeurt
 
-1. Zet zijn filters voor het gegeven `tcAddress` (met `ownClaim` claimt hij daarna ons adres).
+1. Zet zijn filters voor het gegeven `tcAddress` (het adres is al geclaimd door `ISO_Network`).
 2. Wacht `startupDelay` (6 s) en op het statusbericht van de TC, stuurt Working Set Master en elke 2 s zijn status.
 3. Wisselt versies uit (wij: versie 3, documentatie + TC-GEO + sectiebesturing, 1 boom, n secties).
 4. Maakt de beschrijving klaar met `par.sectionCount` secties en de maten uit `par` (Y uit de breedtes als

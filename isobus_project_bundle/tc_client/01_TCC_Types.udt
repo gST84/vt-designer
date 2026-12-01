@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client-datatypes versie 0.4 (2026-12-01), horen bij TC_Client 0.8 en 0.9
+//  TC_Client-datatypes versie 0.4 (2026-12-01), horen bij TC_Client 0.8 tot 0.10
 //  TC_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeTcc…/typeTc…): los van vt_client, beide kunnen samen in een project.
 //  Versie 0.4 – 2026-12-01 – typeTccDiag: tcDiscovered, devicesSeen en tcResearches weg (geen zoeken meer).

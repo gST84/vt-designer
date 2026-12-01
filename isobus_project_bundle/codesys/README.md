@@ -75,7 +75,9 @@ TC_IoMap();
 // eigen logica met VT_Io.out / VT_Io.in en TC_Io.in / TC_Io.out, zoals in TIA
 ```
 
-Zonder VT (enkel een task controller): `tc(enable := TRUE, ownClaim := TRUE, …)` en `vt` niet aanroepen.
+Het adres claimt `ISO_Network` (in de export vanaf ISO_Network 0.6). Roep hem vóór `vt` en `tc` aan met een eigen
+ontvanger en zender en geef `net.freeAddress` als `myAddress` door; `enable` van `vt`/`tc` pas met `net.addressReady`.
+Zonder VT (enkel een task controller): `vt` niet aanroepen, `net` en `tc` blijven.
 
 ## Tractordecoder
 

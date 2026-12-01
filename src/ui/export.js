@@ -17,6 +17,7 @@ const BUNDLES = {
   vt: { dir: 'isobus_project_bundle/vt_client/', files: ['01_VTC_Types.udt', '02_VT_Client.scl', 'README.md'], fb: 'VT_Client' },
   tc: { dir: 'isobus_project_bundle/tc_client/', files: ['01_TCC_Types.udt', '02_TC_Client.scl', 'README.md'], fb: 'TC_Client' },
   cs: { dir: 'isobus_project_bundle/codesys/', files: ['LCan_CL2.st', 'ISO_TractorDecode_CL2.st', 'README.md'] },
+  net: { dir: 'isobus_project_bundle/iso_network/', files: ['01_NET_Types.udt', '02_ISO_Network.scl', 'README.md'], fb: 'ISO_Network' },
   iso: { dir: 'isobus_project_bundle/tia_isobus_decoder/', files: ['01_ISO_Types.udt', '02_ISO_TractorDecode.scl'] },
 };
 const FB_GITHUB = 'https://github.com/gST84/vt-designer/tree/main/isobus_project_bundle';
@@ -43,13 +44,14 @@ const textOf = (f) => new TextDecoder().decode(f.data);
 /** CODESYS: the CAN layer, the translated VT_Client (and TC_Client) and the tractor decoder from the fetched sources, then the project. */
 const codesysAll = (p, fb) => [
   ...codesysBlockObjects({
-    lcan: textOf(fb.cs[0]), vtUdt: textOf(fb.vt[0]), vtScl: textOf(fb.vt[1]),
+    lcan: textOf(fb.cs[0]), netUdt: textOf(fb.net[0]), netScl: textOf(fb.net[1]), vtUdt: textOf(fb.vt[0]), vtScl: textOf(fb.vt[1]),
     ...(p.implement.enabled ? { tcUdt: textOf(fb.tc[0]), tcScl: textOf(fb.tc[1]) } : {}),
     isoUdt: textOf(fb.iso[0]), isoScl: textOf(fb.iso[1]), isoCl2: textOf(fb.cs[1]),
   }),
   ...codesysProjectObjects(p),
 ];
 const importOrder = (p) => [
+  'Netwerk (adresclaim, VT- en TC-adres): 01_NET_Types.udt → 02_ISO_Network.scl',
   `Importvolgorde in TIA Portal: 01_VTC_Types.udt → ${tiaFiles(p).map((f) => f.name).join(' → ')} → 02_VT_Client.scl`,
   ...(p.implement.enabled ? [`Task controller: 01_TCC_Types.udt → ${tcFiles(p).map((f) => f.name).join(' → ')} → 02_TC_Client.scl`] : []),
 ].join('\n');
@@ -74,11 +76,11 @@ const TARGETS = [
     zip: (p, fb) => fb.vt,
     hint: `FB VT_Client met zijn datatypes en de handleiding, uit ${FB_GITHUB} (dezelfde versie als deze designer). Opnieuw importeren na elke update van de designer.` },
   { key: 'all', section: 'tia', label: 'Alles', file: (p) => `${fileBase(p.name)}_TIA.zip`,
-    zip: (p, fb) => [fb.vt[0], ...tiaFiles(p), fb.vt[1], renamed(fb.vt[2], 'README_VT_Client.md'),
+    zip: (p, fb) => [fb.net[0], fb.net[1], renamed(fb.net[2], 'README_ISO_Network.md'), fb.vt[0], ...tiaFiles(p), fb.vt[1], renamed(fb.vt[2], 'README_VT_Client.md'),
       ...(p.implement.enabled ? [fb.tc[0], ...tcFiles(p), fb.tc[1], renamed(fb.tc[2], 'README_TC_Client.md')] : [])],
-    hint: "Pool-DB, interface-DB, koppel-FC en de FB's van GitHub in één zip; met een werktuig ook alles voor TC_Client." },
+    hint: "ISO_Network, pool-DB, interface-DB, koppel-FC en de FB's van GitHub in één zip; met een werktuig ook alles voor TC_Client." },
   { key: 'csall', section: 'codesys', label: 'Alles', file: (p) => `${fileBase(p.name)}_CODESYS.xml`, fetched: (p, fb) => plcopenXml(codesysAll(p, fb), p.name),
-    hint: 'Eén PLCopen XML voor Project › PLCopenXML importeren: de CAN-laag LCan_CL2, VT_Client (met een werktuig ook TC_Client) en de tractordecoder ISO_TractorDecode_CL2, vertaald uit de TIA-bronnen van GitHub, en pool, interface en koppelfunctie(s). Voeg in CODESYS de bibliotheek "CAA CanL2" toe; zie README_CODESYS.md in de ST-zip.' },
+    hint: 'Eén PLCopen XML voor Project › PLCopenXML importeren: de CAN-laag LCan_CL2, ISO_Network (adresclaim), VT_Client (met een werktuig ook TC_Client) en de tractordecoder ISO_TractorDecode_CL2, vertaald uit de TIA-bronnen van GitHub, en pool, interface en koppelfunctie(s). Voeg in CODESYS de bibliotheek "CAA CanL2" toe; zie README_CODESYS.md in de ST-zip.' },
   { key: 'csproj', section: 'codesys', label: 'Pool en interface', file: (p) => `${fileBase(p.name)}_CODESYS_project.xml`, text: (p) => plcopenXml(codesysProjectObjects(p), p.name),
     hint: 'Enkel wat bij dit ontwerp hoort: VT_Pool, VT_Io en VT_IoMap (met een werktuig ook TC_Pool, TC_Io en TC_IoMap). Na een wijziging van het ontwerp opnieuw importeren en de bestaande objecten vervangen.' },
   { key: 'csst', section: 'codesys', label: 'Alles als ST-tekst', file: (p) => `${fileBase(p.name)}_CODESYS_st.zip`, bundle: 'cs',
@@ -133,7 +135,7 @@ export async function exportDialog(store, initial = 'tia') {
         if (!r.ok) throw new Error(`${b.dir}${name}: HTTP ${r.status}`);
         return { name, data: new Uint8Array(await r.arrayBuffer()) };
       }));
-      fbFiles = { vt: await get(BUNDLES.vt), tc: p().implement.enabled ? await get(BUNDLES.tc) : [], cs: await get(BUNDLES.cs), iso: await get(BUNDLES.iso) };
+      fbFiles = { vt: await get(BUNDLES.vt), tc: p().implement.enabled ? await get(BUNDLES.tc) : [], cs: await get(BUNDLES.cs), net: await get(BUNDLES.net), iso: await get(BUNDLES.iso) };
     }
     return fbFiles;
   }
@@ -211,8 +213,9 @@ export async function exportDialog(store, initial = 'tia') {
           const set = fb[t.bundle || 'vt'];
           const readme = new TextDecoder().decode(set[set.length - 1].data);
           const ver = (b) => fb[b][1] ? fbVersion(fb[b][1], BUNDLES[b].fb) : '';
-          const note = (f) => (f === fb.vt[1] ? ver('vt') : fb.tc[1] && f === fb.tc[1] ? ver('tc') : '');
-          area.value = [t.file(p()), ...files.map((f) => `  ${f.name.padEnd(28)} ${String(size(f)).padStart(7)} bytes${note(f) ? `   FB ${f === fb.vt[1] ? 'VT_Client' : 'TC_Client'} versie ${note(f)}` : ''}`), '',
+          const which = (f) => ['vt', 'tc', 'net'].find((b) => fb[b] && fb[b][1] && f === fb[b][1]);
+          const note = (f) => (which(f) ? ver(which(f)) : '');
+          area.value = [t.file(p()), ...files.map((f) => `  ${f.name.padEnd(28)} ${String(size(f)).padStart(7)} bytes${note(f) ? `   FB ${which(f) && BUNDLES[which(f)].fb} versie ${note(f)}` : ''}`), '',
             ...(t.section === 'tia' ? [importOrder(p()), ''] : []), '— README.md —', '', readme].join('\n');
         }).catch((e) => {
           if (no !== loadNo) return;
