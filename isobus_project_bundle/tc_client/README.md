@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.10
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.11
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -78,7 +78,7 @@ De NAME-ingangen (`nameIdentity` …) gebruikt de FB enkel nog in de werktuigbes
 
 `TC_Client` claimt geen adres meer: dat doet `ISO_Network` (vanaf 0.6) met één NAME voor de hele werkset. Ook
 zonder VT_Client (bv. enkel een task controller) volstaat dus `ISO_Network` met `claimAddress := TRUE`. De ingang
-`ownClaim` en fout 909 zijn weg; de FB zet altijd 14 filters.
+`ownClaim` en fout 909 zijn weg.
 
 ## Problemen zoeken (vanaf versie 0.5)
 
@@ -131,6 +131,7 @@ te testen: het werktuig hoort in de TC of de toestellenlijst van de terminal te 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
 - De prioriteit waarmee de TC procesdata en zijn statusbericht stuurt, verschilt per terminal; de FB filtert vanaf
   0.6 op 3, 5, 6 en 7 (in 0.5 het statusbericht enkel op 6 en 7: op de Fendt kwam er dan niets binnen).
-- `maxFilters` (vanaf 0.7, standaard 16) is een testingang: met 4 zet de FB enkel de filters voor het statusbericht
-  van de TC. Loopt `tcStatusCount` dan wel op en met 16 niet, dan neemt de CM CAN niet zoveel filters aan.
+- `maxFilters` (vanaf 0.11 standaard **5**): op de Fendt kwam met 14 filterregels enkel de eerste binnen (de status),
+  met 5 alles. De eerste 5 regels zijn wat de Fendt nodig heeft: status (prioriteit 3), procesdata aan ons, TP.CM,
+  NACK en ETP.CM aan ons. Een terminal die andere prioriteiten gebruikt, heeft een groter `maxFilters` nodig (tot 14).
 - Meetopdrachten op afstand en min/max-drempels worden aanvaard maar niet gebruikt (enkel tijd en verandering).
