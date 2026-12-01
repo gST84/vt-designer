@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.3)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.4)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -32,6 +32,9 @@ altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de
 - **Eigen receive proxy** met *Receive and process all messages* = **Yes** (bv. proxy "ISO"). De FB zet
   geen filter en ontvangt alles. Hij leest maar 1 frame per 2 cycli, maar maakt de buffer leeg net vóór de
   vraag: de antwoorden (± 12 frames binnen 15 ms) passen in de buffer van 30.
+- `ignoreRcvFilter` blijft **FALSE** (vanaf 0.4). Met TRUE kwam er op de CM CAN niets binnen (`rcvStatus` 16#7002,
+  `rxFrames` 0), ook met CAN_IdSpy; met FALSE en *Receive all* = Yes komt alles binnen.
+- Geen ander blok (bv. CAN_IdSpy) op dezelfde receive proxy laten lopen: wie het frame eerst bevestigt, heeft het.
 - **Eigen transmit proxy** (niet die van VT_Client: twee FB's op één proxy storen elkaar).
 - Let op: de index in de proxytabel van TIA staat in **hex**. Index "11 hex" = `16#11`.
 

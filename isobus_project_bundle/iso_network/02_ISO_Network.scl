@@ -1,5 +1,5 @@
 // =====================================================================
-//  ISO_Network versie 0.3 (2026-11-30)
+//  ISO_Network versie 0.4 (2026-12-01)
 //  Zoekt de adressen op de ISOBUS en houdt ze bij, los van VT_Client en TC_Client:
 //    - vraagt bij de start (en op verzoek) alle adresclaims op (Request PGN 0xEE00 vanaf het
 //      nuladres 16#FE, dus zonder eigen adres) en luistert daarna naar elke Address Claimed;
@@ -11,6 +11,8 @@
 //      eerste vrije adres van 128 tot 247; claimt een ander toestel dat adres, dan kiest hij een nieuw.
 //  Eigen receive proxy (alles ontvangen, zonder filter) en eigen transmit proxy.
 //  Vereist: Siemens-bibliotheek LCan en 01_NET_Types.udt.
+//  Versie 0.4 – 2026-12-01 – ignoreRcvFilter (standaard FALSE): met TRUE ontving de CM CAN niets (rcvStatus 16#7002),
+//  met FALSE ontvangt een proxy met Receive and process all messages = Yes alles (getest met CAN_IdSpy).
 //  Versie 0.3 – 2026-11-30 – uitgangen tcFound, ecuFound, fileServerFound; vrij adres voor de andere blokken
 //  (autoAddress, freeAddress, addressReady); claims met onze eigen identiteit (ownIdentity/ownManufacturer, zoals
 //  nameIdentity/nameManufacturer van VT_Client) gelden niet als conflict.
@@ -19,10 +21,10 @@
 // =====================================================================
 
 FUNCTION "NET_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.3'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - iso_network 0.4'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.3
-//iso_network versie 0.3 (2026-11-30)
+VERSION : 0.4
+//iso_network versie 0.4 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -32,7 +34,7 @@ VERSION : 0.3
    END_VAR
 
 BEGIN
-	// iso_network versie 0.3 (2026-11-30)
+	// iso_network versie 0.4 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -41,12 +43,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ISO_Network"
-TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.3'
+TITLE = 'ISOBUS-adressen zoeken en bijhouden - versie 0.4'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.3
-//iso_network versie 0.3 (2026-11-30)
+VERSION : 0.4
+//iso_network versie 0.4 (2026-12-01)
 //Elke cyclus aanroepen, vóór VT_Client. vtAddress = 16#FF zolang er geen VT gevonden is.
    VAR_INPUT
       enable : Bool;   // TRUE = actief, positieve flank = (her)start met een lege tabel
@@ -59,6 +61,7 @@ VERSION : 0.3
       rescanInterval : Time := T#0S;   // ook periodiek opnieuw zoeken; T#0S = enkel bij start, rescan of VT kwijt
       vtLostTime : Time := T#3S;   // zo lang geen VT Status van vtAddress → opnieuw zoeken
       collectTime : Time := T#1500MS;   // zo lang na de vraag antwoorden verzamelen voor ready
+      ignoreRcvFilter : Bool;   // FALSE (aanbevolen) = de proxy zelf op Receive all = Yes; TRUE = filter negeren (ontving niets op de CM CAN)
    END_VAR
 
    VAR_OUTPUT
@@ -130,7 +133,7 @@ VERSION : 0.3
 
 
 BEGIN
-	// iso_network versie 0.3 (2026-11-30)
+	// iso_network versie 0.4 (2026-12-01)
 	#now := TIME_TCK();
 
 	REGION Start en opnieuw zoeken
@@ -198,7 +201,7 @@ BEGIN
 	    #rcv(enable := #st >= 1,
 	         canModulStatusByte := #canStatus,
 	         deviceType := FALSE,
-	         ignoreRcvFilterSetting := TRUE,
+	         ignoreRcvFilterSetting := #ignoreRcvFilter,
 	         resetRcvMsgBuffer := #rxClear,
 	         ackMessage := #rxAck,
 	         inputArea := #rxProxyIn,
