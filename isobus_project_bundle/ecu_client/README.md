@@ -1,4 +1,4 @@
-# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.6)
+# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.7)
 
 Ontvangt de berichten van de tractor-ECU (TECU) en zet ze in `"typeIsoTractor"`: motor, wiel- en grondsnelheid,
 Machine Selected Speed, achter- en voorhef, aftakassen, aux-ventielen, positie en richting. Zoals VT_Client en
@@ -27,9 +27,9 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
 ## Hardware
 
 - **Eigen receive proxy** (niet die van VT_Client, TC_Client of ISO_Network) met *Receive and process all messages*
-  = **No** en **één** filterrij die niets doorlaat: Format All, Bit mask `1FFFFFFF`, Message type All, Bit verification
-  `1FFFFFFF`. Dan gelden enkel de runtime-filters van het blok (10 tot 16 exacte ID's van de tractor-ECU). Met andere
-  rijen in de proxy werkten bij TC_Client maar enkele runtime-filters.
+  = **No** en **één** filterrij: Format All, Bit mask `00000000`, Message type All, Bit verification `00000000`.
+  Het runtime-filter van het blok vervangt die rij (handleiding CM CAN p. 67). Vanaf 0.7 zet het blok zijn filter vanzelf
+  opnieuw als er `foreignLimit` (10) vreemde frames binnen 5 s komen (`diag.filterResets`); zie `tc_client/README.md`.
 - De index in de proxytabel van TIA staat in **hex**: "14 hex" = `rxProxyIndex := 16#14`. Geef nooit
   de index van een andere proxy (bv. die van TC_Client): het blok overschrijft dan het filter van dat blok.
 - **Doorvoer:** de LCan-receive-FB geeft 1 frame per 2 aanroepen. De tractor stuurt ongeveer 100 tot 160 frames/s

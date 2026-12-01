@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.15 (2026-12-01)
+//  TC_Client versie 0.16 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,10 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.16 – 2026-12-01 – filter vanzelf opnieuw zetten tijdens het ontvangen: komen er foreignLimit (10) vreemde
+//  frames binnen 5 s, dan zet het blok zijn runtime-filter opnieuw (diag.filterResets). Volgens de handleiding van de
+//  CM CAN (p. 67) vervangt het runtime-filter alle filters van de proxy; na een herstart van de module geldt weer de
+//  HW-regel (mask 00000000 = alles door). UDT 0.6.
 //  Versie 0.15 – 2026-12-01 – de grens van 5 filters lag aan de rijen in de HW-config van de proxy: met één rij
 //  (mask 1FFFFFFF, verificatie 1FFFFFFF) werken alle runtime-filters. maxFilters standaard terug 16.
 //  Versie 0.14 – 2026-12-01 – Anedo: TC Status 1CCBFFF7 (prioriteit 7) viel buiten de 5 filters → hing in toestand 5.
@@ -54,10 +58,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.15'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.16'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.15
-//tc_client versie 0.15 (2026-12-01)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -67,7 +71,7 @@ VERSION : 0.15
    END_VAR
 
 BEGIN
-	// tc_client versie 0.15 (2026-12-01)
+	// tc_client versie 0.16 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -76,10 +80,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.15'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.16'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.15
-//tc_client versie 0.15 (2026-12-01)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -92,7 +96,7 @@ VERSION : 0.15
    END_VAR
 
 BEGIN
-	// tc_client versie 0.15 (2026-12-01)
+	// tc_client versie 0.16 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -105,12 +109,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.15'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.16'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.15
-//tc_client versie 0.15 (2026-12-01)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -132,6 +136,7 @@ VERSION : 0.15
       nameFunctionInstance : Byte := 0;
       nameDeviceClass : Byte := 0;
       restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw aanmelden; T#0S = blijven staan
+      foreignLimit : UInt := 10;   // vanaf 0.16: zoveel vreemde frames binnen 5 s → filter opnieuw zetten; 0 = uit
       maxFilters : USInt := 16;   // hoogstens zoveel ontvangstfilters (vanaf 0.15 weer 16: proxy met één rij 1FFFFFFF/1FFFFFFF, zie README)
    END_VAR
 
@@ -167,6 +172,10 @@ VERSION : 0.15
       snd : "LCan_SendTransparentMessage";
       filters : Array[0..15] of "LCan_typeTransparentFilter";
       filterExec : Bool;
+      refilter : Bool;   // vanaf 0.16: filter opnieuw zetten tijdens het ontvangen
+      tRefilter : Time;
+      tForeignWin : Time;
+      foreignWin : UInt;   // vreemde frames in het lopende venster van 5 s
       nFilters : USInt;
       rxData : Array[0..7] of Byte;
       rxAck : Bool;
@@ -264,7 +273,7 @@ VERSION : 0.15
 
 
 BEGIN
-	// tc_client versie 0.15 (2026-12-01)
+	// tc_client versie 0.16 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -342,6 +351,7 @@ BEGIN
 
 	REGION Ontvangstfilter (eigen receive proxy voor TC-verkeer)
 	    IF #st = 1 THEN
+	        #refilter := FALSE;
 	        FOR #i := 0 TO 15 DO
 	            #filters[#i].ignoreFilter := TRUE;
 	            #filters[#i].messageFilter := 1;   // alleen dataframes
@@ -380,11 +390,32 @@ BEGIN
 	        #tState := #now;
 	    END_IF;
 
-	    #setFilter(execute := #filterExec,
+	    #setFilter(execute := #filterExec OR #refilter,
 	               proxyIndex := #rxProxyIndex,
 	               hwIoOfTransparentModul := #hwIdCmCan,
 	               cntOfFilter := #nFilters,
 	               filterData := #filters);
+
+	    // vanaf 0.16: filter opnieuw zetten als er vreemde frames binnenkomen. Het runtime-filter vervangt alle filters
+	    // van de proxy (handleiding CM CAN p. 67); gaat het verloren (bv. herstart van de module), dan geldt weer de
+	    // HW-regel van de proxy, en die laat met mask 00000000 alles door.
+	    IF #refilter THEN
+	        IF #setFilter.done OR #setFilter.error OR "TCC_Elapsed"(since := #tRefilter, now := #now) > T#5S THEN
+	            #diag.filterStatus := #setFilter.status;
+	            #refilter := FALSE;
+	        END_IF;
+	    ELSIF #st >= 5 AND #st < 900 AND NOT #filterExec AND #foreignLimit > 0 AND #foreignWin >= #foreignLimit
+	          AND "TCC_Elapsed"(since := #tRefilter, now := #now) >= T#5S THEN
+	        #refilter := TRUE;
+	        #tRefilter := #now;
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	        #diag.filterResets := #diag.filterResets + 1;
+	    END_IF;
+	    IF "TCC_Elapsed"(since := #tForeignWin, now := #now) >= T#5S THEN
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	    END_IF;
 
 	    IF #st = 2 THEN
 	        // zoals CAN_IdSpy: ontvangen 500 ms uit, dan het filter zetten, en zodra het gezet is meteen ontvangen
@@ -434,6 +465,7 @@ BEGIN
 	        END_FOR;
 	        IF NOT #found THEN
 	            #diag.foreignFrames := #diag.foreignFrames + 1;
+	            #foreignWin := #foreignWin + 1;
 	            #diag.lastForeignId := #rcv.messageId;
 	        END_IF;
 	        #diag.rxFrames := #diag.rxFrames + 1;

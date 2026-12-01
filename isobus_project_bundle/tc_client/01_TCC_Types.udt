@@ -1,5 +1,6 @@
 // =====================================================================
-//  TC_Client-datatypes versie 0.5 (2026-12-01), horen bij TC_Client 0.12 tot 0.15
+//  TC_Client-datatypes versie 0.6 (2026-12-01), horen bij TC_Client 0.12 tot 0.16
+//  Versie 0.6 – 2026-12-01 – typeTccDiag: filterResets (filter opnieuw gezet na vreemde frames, vanaf TC_Client 0.16).
 //  TC_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeTcc…/typeTc…): los van vt_client, beide kunnen samen in een project.
 //  Versie 0.5 – 2026-12-01 – typeTccDiag: lastTcMsg, lastTcPrio, tcMsgCount (wat de TC ons laatst stuurde).
@@ -74,7 +75,7 @@ VERSION : 0.1
 END_TYPE
 
 TYPE "typeTccDiag"
-VERSION : 0.4
+VERSION : 0.5
    STRUCT
       stateText : String[40];   // leesbare toestand
       tcSeen : Bool;   // statusbericht van de TC ontvangen
@@ -109,6 +110,7 @@ VERSION : 0.4
       ctsCount : UDInt;   // CTS (TP en ETP) van de TC voor onze beschrijving
       foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
       lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
+      filterResets : UDInt;   // keren dat het filter opnieuw gezet is na vreemde frames (vanaf TC_Client 0.16)
       tcLostCount : UDInt;   // keren dat 6 s geen statusbericht kwam (opnieuw aanmelden)
       tpAbortsSent : UDInt;   // TP/ETP-aborts die wij stuurden
       restarts : UDInt;   // automatische herstarts na een fout (blijft staan)

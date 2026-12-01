@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.15
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.16
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -21,17 +21,24 @@ In de CM CAN (CAN transparent) naast die van `VT_Client`:
    staat in **hex**: "11 hex" = `rxProxyIndex := 16#11`. `TC_Client` en
    `VT_Client` mogen geen proxy delen: elk blok schrijft elke cyclus zijn proxy-uitgangen.
 
-   ### HW-config van de receive proxy (getest 2026-12-01)
-   
-   *Receive and process all messages* = **No**, met **één** filterrij die niets doorlaat, zodat enkel de runtime-filters
-   van de FB gelden:
-   
-   | Format | Bit mask for ID | Message type | Bit verification of ID |
-   |---|---|---|---|
-   | All | `1FFFFFFF` | All | `1FFFFFFF` |
-   
-   Stonden er in de proxy nog andere rijen, dan werkten maar enkele runtime-filters (bij TC_Client met 14 enkel de eerste).
-   Met deze ene rij werken alle 16.
+   ### HW-config van de receive proxy (handleiding CM CAN, p. 64-68)
+
+*Receive and process all messages* = **No**, met **één** filterrij die alles doorlaat tot de FB zijn runtime-filter zet:
+
+| Format | Bit mask for ID | Message type | Bit verification of ID |
+|---|---|---|---|
+| All | `00000000` | All | `00000000` |
+
+Uit de handleiding van de CM CAN (01/2023):
+- p. 67: *"The data record overwrites all filters of the receive proxy."* Het runtime-filter van de FB **vervangt** de
+  HW-rijen; maximaal 16 filters per proxy.
+- p. 67: *"If a bit in "Mask" is "0", the received CAN messages are not checked"*: mask `00000000` laat alles door.
+- p. 65: uitgangsbyte 0 bit 6 van de proxy = 1 negeert het filter (moet 0 zijn); ingangsbyte 0 bit 6 = 0 "A valid
+  receive filter is set", 1 = geen geldig filter.
+- Of het runtime-filter een herstart van de module overleeft, staat er niet in. Daarom zet de FB (vanaf TC_Client 0.16,
+  VT_Client 0.23, ECU_Client 0.7) zijn filter **vanzelf opnieuw** als er `foreignLimit` (10) vreemde frames binnen 5 s
+  komen (`diag.filterResets`). Met mask `00000000` merk je een verloren filter dus aan vreemde frames, niet aan stilte.
+  Loopt `filterResets` elke 5 s op, dan neemt de proxy het filter niet aan: kijk dan de twee bits hierboven na.
 2. Tags op de beginadressen, met de types `LCan_typeRcvIn/OutTransparentMessage` en
    `LCan_typeSendIn/OutTransparentMessage`.
 3. De adressen komen van `ISO_Network` (vanaf 0.8 zoekt TC_Client de TC niet meer zelf). Zet bij VT_Client

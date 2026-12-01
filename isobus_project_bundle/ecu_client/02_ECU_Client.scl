@@ -1,5 +1,5 @@
 // =====================================================================
-//  ECU_Client versie 0.6 (2026-12-01)
+//  ECU_Client versie 0.7 (2026-12-01)
 //  ECU_Client: S7-1500 + ET 200SP CM CAN ontvangt de berichten van de tractor-ECU (TECU) en zet ze
 //  in "typeIsoTractor" (motor, wiel- en grondsnelheid, Machine Selected Speed, hef, aftakas,
 //  aux-ventielen, positie en richting). Alles in één blok, zoals VT_Client en TC_Client:
@@ -13,6 +13,10 @@
 //
 //  Vereist: Siemens-bibliotheek LCan, 01_ISO_Types.udt (0.2) en 02_ISO_TractorDecode.scl (tia_isobus_decoder),
 //  01_ECU_Types.udt.
+//  Versie 0.7 – 2026-12-01 – filter vanzelf opnieuw zetten tijdens het ontvangen: komen er foreignLimit (10) vreemde
+//  frames binnen 5 s, dan zet het blok zijn runtime-filter opnieuw (diag.filterResets). Volgens de handleiding van de
+//  CM CAN (p. 67) vervangt het runtime-filter alle filters van de proxy; na een herstart van de module geldt weer de
+//  HW-regel (mask 00000000 = alles door). UDT 0.6.
 //  Versie 0.6 – 2026-12-01 – verlichting nu in tractor.lights (ISO_TractorDecode 0.2 decodeert PGN 65089), zoals de
 //  andere tractordata; uitgang lights en typeEcuLights weg. Vereist 01_ISO_Types.udt 0.2. UDT 0.5.
 //  Versie 0.5 – 2026-12-01 – verlichting: Lighting Command van de tractor (PGN 65089, 16#FE41) ontvangen en
@@ -28,10 +32,10 @@
 // =====================================================================
 
 FUNCTION "ECU_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - ecu_client 0.6'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - ecu_client 0.7'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.6
-//ecu_client versie 0.6 (2026-12-01)
+VERSION : 0.7
+//ecu_client versie 0.7 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -41,7 +45,7 @@ VERSION : 0.6
    END_VAR
 
 BEGIN
-	// ecu_client versie 0.6 (2026-12-01)
+	// ecu_client versie 0.7 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -50,12 +54,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "ECU_Client"
-TITLE = 'ISOBUS tractor-ECU ontvangen (alles in één) - versie 0.6'
+TITLE = 'ISOBUS tractor-ECU ontvangen (alles in één) - versie 0.7'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.6
-//ecu_client versie 0.6 (2026-12-01)
+VERSION : 0.7
+//ecu_client versie 0.7 (2026-12-01)
 //Elke cyclus aanroepen (liefst in een cyclische interrupt-OB van 2..5 ms: 1 frame per 2 aanroepen).
 //enable = TRUE start: filter zetten (of eerst de tractor-ECU zoeken), daarna ontvangen en decoderen in tractor.
    VAR_INPUT
@@ -71,6 +75,7 @@ VERSION : 0.6
       timeoutSlow : Time := T#3S;   // navigatie en aux-ventielen
       lostTime : Time := T#2S;   // zo lang niets van de tractor-ECU → tractorLostCount
       restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw starten; T#0S = blijven staan
+      foreignLimit : UInt := 10;   // vanaf 0.7: zoveel vreemde frames binnen 5 s → filter opnieuw zetten; 0 = uit
       commandEnable : Bool;   // vanaf 0.4: TRUE = opdrachten uit cmd sturen (enkel met een geclaimd adres!)
       myAddress : Byte := 16#FF;   // ons geclaimd adres ("ISO_Network_DB".freeAddress); 16#FF = niets sturen
       cmdPriority : Byte := 3;   // prioriteit van de opdrachten
@@ -101,6 +106,10 @@ VERSION : 0.6
       decode : "ISO_TractorDecode";
       filters : Array[0..15] of "LCan_typeTransparentFilter";
       filterExec : Bool;
+      refilter : Bool;   // vanaf 0.7: filter opnieuw zetten tijdens het ontvangen
+      tRefilter : Time;
+      tForeignWin : Time;
+      foreignWin : UInt;   // vreemde frames in het lopende venster van 5 s
       nFilters : USInt;
       rxData : Array[0..7] of Byte;
       rxAck : Bool;
@@ -156,7 +165,7 @@ VERSION : 0.6
 
 
 BEGIN
-	// ecu_client versie 0.6 (2026-12-01)
+	// ecu_client versie 0.7 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #newFrame := FALSE;
@@ -204,6 +213,7 @@ BEGIN
 
 	REGION Ontvangstfilter (eigen receive proxy)
 	    IF #st = 1 THEN
+	        #refilter := FALSE;
 	        FOR #i := 0 TO 15 DO
 	            #filters[#i].ignoreFilter := TRUE;
 	            #filters[#i].messageFilter := 1;   // alleen dataframes
@@ -256,11 +266,32 @@ BEGIN
 	        #tState := #now;
 	    END_IF;
 
-	    #setFilter(execute := #filterExec,
+	    #setFilter(execute := #filterExec OR #refilter,
 	               proxyIndex := #rxProxyIndex,
 	               hwIoOfTransparentModul := #hwIdCmCan,
 	               cntOfFilter := #nFilters,
 	               filterData := #filters);
+
+	    // vanaf 0.7: filter opnieuw zetten als er vreemde frames binnenkomen. Het runtime-filter vervangt alle filters
+	    // van de proxy (handleiding CM CAN p. 67); gaat het verloren (bv. herstart van de module), dan geldt weer de
+	    // HW-regel van de proxy, en die laat met mask 00000000 alles door.
+	    IF #refilter THEN
+	        IF #setFilter.done OR #setFilter.error OR "ECU_Elapsed"(since := #tRefilter, now := #now) > T#5S THEN
+	            #diag.filterStatus := #setFilter.status;
+	            #refilter := FALSE;
+	        END_IF;
+	    ELSIF #st = 10 AND NOT #filterExec AND #foreignLimit > 0 AND #foreignWin >= #foreignLimit
+	          AND "ECU_Elapsed"(since := #tRefilter, now := #now) >= T#5S THEN
+	        #refilter := TRUE;
+	        #tRefilter := #now;
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	        #diag.filterResets := #diag.filterResets + 1;
+	    END_IF;
+	    IF "ECU_Elapsed"(since := #tForeignWin, now := #now) >= T#5S THEN
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	    END_IF;
 
 	    IF #st = 2 THEN
 	        // ontvangen uit; na 500 ms het filter zetten (zoals CAN_IdSpy en TC_Client)
@@ -313,6 +344,7 @@ BEGIN
 	            END_FOR;
 	            IF NOT #found THEN
 	                #diag.foreignFrames := #diag.foreignFrames + 1;
+	            #foreignWin := #foreignWin + 1;
 	                #diag.lastForeignId := #rcv.messageId;
 	            END_IF;
 	            IF #sa = #tecuUse THEN

@@ -1,5 +1,6 @@
 // =====================================================================
-//  ECU_Client-datatypes versie 0.5 (2026-12-01), horen bij ECU_Client 0.6
+//  ECU_Client-datatypes versie 0.6 (2026-12-01), horen bij ECU_Client 0.7
+//  Versie 0.6 – 2026-12-01 – typeEcuDiag: filterResets (filter opnieuw gezet na vreemde frames, vanaf ECU_Client 0.7).
 //  Importeren na 01_ISO_Types.udt (tia_isobus_decoder) en vóór 02_ECU_Client.scl.
 //  Versie 0.5 – 2026-12-01 – typeEcuLights en lightsFrames weg: verlichting zit nu in typeIsoTractor.lights.
 //  Versie 0.4 – 2026-12-01 – typeEcuLights (verlichting, Lighting Command); typeEcuDiag: lightsFrames.
@@ -10,7 +11,7 @@
 // =====================================================================
 
 TYPE "typeEcuDiag"
-VERSION : 0.5
+VERSION : 0.6
    STRUCT
       stateText : String[40];   // leesbare toestand
       tecuUsed : Byte;   // gebruikt adres van de tractor-ECU
@@ -22,6 +23,7 @@ VERSION : 0.5
       decodedFrames : UDInt;   // herkende tractorberichten
       foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
       lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
+      filterResets : UDInt;   // keren dat het filter opnieuw gezet is na vreemde frames (vanaf ECU_Client 0.7)
       tractorLostCount : UDInt;   // keren dat lostTime geen bericht van de tractor-ECU kwam
       addressChanges : UDInt;   // keren dat tecuAddress van buiten veranderde (blijft staan)
       restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
