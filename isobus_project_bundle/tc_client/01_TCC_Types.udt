@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client-datatypes versie 0.3 (2026-11-30), horen bij TC_Client 0.5 en 0.6
+//  TC_Client-datatypes versie 0.3 (2026-11-30), horen bij TC_Client 0.5 tot 0.7
 //  TC_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeTcc…/typeTc…): los van vt_client, beide kunnen samen in een project.
 //  Versie 0.3 – 2026-11-30 – typeTccDiag: tellers zoals bij VT_Client (tcStatusCount, ctsCount, foreignFrames,

@@ -1,5 +1,5 @@
 // =====================================================================
-//  TC_Client versie 0.6 (2026-12-01)
+//  TC_Client versie 0.7 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -12,6 +12,9 @@
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.7 – 2026-12-01 – filter zetten zoals CAN_IdSpy (daar werkt het): niet meer sorteren, eerst 500 ms
+//  zonder ontvangen, dan het filter, en meteen ontvangen zodra het gezet is; filterStatus ook bij done;
+//  testingang maxFilters (bv. 4 = enkel de statusberichten van de TC).
 //  Versie 0.6 – 2026-12-01 – filter: statusbericht van de TC ook met prioriteit 3 en 5 (0CCBFFxx, 14CBFFxx);
 //  enkel 6 en 7 liet op de Fendt niets door (rxFrames 0, wacht op de TC). Met ownClaim vervallen de NACK aan
 //  iedereen en de Request van 0xFE (max. 16 filters).
@@ -33,10 +36,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.6'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.7'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.6
-//tc_client versie 0.6 (2026-12-01)
+VERSION : 0.7
+//tc_client versie 0.7 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -46,7 +49,7 @@ VERSION : 0.6
    END_VAR
 
 BEGIN
-	// tc_client versie 0.6 (2026-12-01)
+	// tc_client versie 0.7 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -55,10 +58,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.6'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.7'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.6
-//tc_client versie 0.6 (2026-12-01)
+VERSION : 0.7
+//tc_client versie 0.7 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -71,7 +74,7 @@ VERSION : 0.6
    END_VAR
 
 BEGIN
-	// tc_client versie 0.6 (2026-12-01)
+	// tc_client versie 0.7 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -84,12 +87,12 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.6'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.7'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.6
-//tc_client versie 0.6 (2026-12-01)
+VERSION : 0.7
+//tc_client versie 0.7 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
 //het adres geclaimd heeft (VT_Client.running). Zonder VT_Client: ownClaim = TRUE, enable vrij.
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
@@ -111,6 +114,7 @@ VERSION : 0.6
       nameFunctionInstance : Byte := 0;
       nameDeviceClass : Byte := 0;
       restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw aanmelden; T#0S = blijven staan
+      maxFilters : USInt := 16;   // test: hoogstens zoveel ontvangstfilters (de eerste 4 zijn het statusbericht van de TC)
    END_VAR
 
    VAR_OUTPUT
@@ -261,7 +265,7 @@ VERSION : 0.6
 
 
 BEGIN
-	// tc_client versie 0.6 (2026-12-01)
+	// tc_client versie 0.7 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -393,23 +397,14 @@ BEGIN
 	            #filters[13].messageId := 16#18E8FF00 OR BYTE_TO_DWORD(#tcUse);
 	            #n := 14;
 	        END_IF;
-	        // oplopend sorteren
-	        FOR #i := 1 TO #n - 1 DO
-	            FOR #j := #i TO 1 BY -1 DO
-	                IF DWORD_TO_UDINT(#filters[#j - 1].messageId) > DWORD_TO_UDINT(#filters[#j].messageId) THEN
-	                    #fTmp := #filters[#j];
-	                    #filters[#j] := #filters[#j - 1];
-	                    #filters[#j - 1] := #fTmp;
-	                ELSE
-	                    EXIT;
-	                END_IF;
-	            END_FOR;
-	        END_FOR;
+	        IF #maxFilters > 0 AND USINT_TO_DINT(#maxFilters) < #n THEN
+	            #n := USINT_TO_DINT(#maxFilters);
+	        END_IF;
 	        FOR #i := 0 TO #n - 1 DO
 	            #filters[#i].ignoreFilter := FALSE;
 	        END_FOR;
 	        #nFilters := DINT_TO_USINT(#n);
-	        #filterExec := TRUE;
+	        #filterExec := FALSE;   // eerst 500 ms zonder ontvangen (toestand 2), dan het filter zetten
 	        #st := 2;
 	        #tState := #now;
 	    END_IF;
@@ -421,9 +416,14 @@ BEGIN
 	               filterData := #filters);
 
 	    IF #st = 2 THEN
-	        // ontvangen minstens 500 ms uit laten: na het zoeken (alles ontvangen) startte de receive-FB
-	        // anders niet goed opnieuw met het filter (status 16#7002, niets meer binnen)
-	        IF #setFilter.done AND "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	        // zoals CAN_IdSpy: ontvangen 500 ms uit, dan het filter zetten, en zodra het gezet is meteen ontvangen
+	        IF NOT #filterExec THEN
+	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	                #filterExec := TRUE;
+	                #tState := #now;
+	            END_IF;
+	        ELSIF #setFilter.done THEN
+	            #diag.filterStatus := #setFilter.status;
 	            #filterExec := FALSE;
 	            #rxClear := TRUE;   // oude berichten uit de buffer
 	            #st := 5;

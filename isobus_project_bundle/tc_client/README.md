@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.6
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.7
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -140,4 +140,6 @@ te testen: het werktuig hoort in de TC of de toestellenlijst van de terminal te 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
 - De prioriteit waarmee de TC procesdata en zijn statusbericht stuurt, verschilt per terminal; de FB filtert vanaf
   0.6 op 3, 5, 6 en 7 (in 0.5 het statusbericht enkel op 6 en 7: op de Fendt kwam er dan niets binnen).
+- `maxFilters` (vanaf 0.7, standaard 16) is een testingang: met 4 zet de FB enkel de filters voor het statusbericht
+  van de TC. Loopt `tcStatusCount` dan wel op en met 16 niet, dan neemt de CM CAN niet zoveel filters aan.
 - Meetopdrachten op afstand en min/max-drempels worden aanvaard maar niet gebruikt (enkel tijd en verandering).
