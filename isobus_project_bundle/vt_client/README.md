@@ -23,7 +23,7 @@ Na een wijziging in de designer: de drie geëxporteerde bestanden samen opnieuw 
 ```
 "VT_Client_DB"(enable       := "VtEnable",
                myAddress    := 16#90,
-               vtAddress    := 16#80,
+               vtAddress    := "ISO_Network_DB".vtAddress,   // 16#FF = wachten tot ISO_Network de VT kent
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
                rxProxyIndex := 2,
@@ -54,6 +54,9 @@ De FB zet 7 ID-filters: naast die van de testclient ook TP.DT van de VT naar ons
 
 ## Wat er gebeurt
 
+- **Adressen** (vanaf 0.18): de VT wordt niet meer zelf gezocht. `vtAddress` komt van `ISO_Network`; zolang het
+  16#FF is, wacht de FB ('wacht op vtAddress'). Verzoeken van een ander toestel (bv. de TC) beantwoordt hij via
+  `otherAddress1/2`.
 - **PLC → scherm:** alleen wat veranderd is, als Change Numeric Value, Change String Value, Hide/Show Object
   of Change Active Mask. Per getal of tekst hoogstens om de `minInterval` (standaard 100 ms), en hoogstens
   `maxPerCycle` opdrachten per cyclus.

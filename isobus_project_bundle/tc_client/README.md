@@ -1,4 +1,4 @@
-# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.7
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.8
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
@@ -22,8 +22,8 @@ In de CM CAN (CAN transparent) naast die van `VT_Client`:
    `VT_Client` mogen geen proxy delen: elk blok schrijft elke cyclus zijn proxy-uitgangen.
 2. Tags op de beginadressen, met de types `LCan_typeRcvIn/OutTransparentMessage` en
    `LCan_typeSendIn/OutTransparentMessage`.
-3. `VT_Client` (vanaf 0.5, `vtAddress := 16#FF`) beantwoordt zelf de verzoeken van alle functies van de terminal, ook
-   van de TC. Met een vast `vtAddress`: zet `otherAddress2 := 16#F7` (adres van de TC).
+3. De adressen komen van `ISO_Network` (vanaf 0.8 zoekt TC_Client de TC niet meer zelf). Zet bij VT_Client
+   `otherAddress2 := "ISO_Network_DB".tcAddress`, zodat VT_Client ook de verzoeken van de TC beantwoordt.
 
 De CM CAN nam op de testbank een gewijzigde filterlijst pas over na een spanningsonderbreking. Komt een TC-bericht
 nooit binnen (`diag.rxFrames` blijft 0 terwijl de TC er is): station even spanningsloos maken.
@@ -38,7 +38,7 @@ Na een wijziging van het werktuig in de designer: de drie geëxporteerde bestand
 ```
 "TC_Client_DB"(enable       := "VT_Client_DB".running,   // adres geclaimd door VT_Client
                myAddress    := 16#90,
-               tcAddress    := 16#FF,                    // zelf zoeken (functie 130), of "ISO_Network_DB".tcAddress
+               tcAddress    := "ISO_Network_DB".tcAddress,   // 16#FF = wachten tot ISO_Network de TC kent
                ownClaim     := FALSE,                    // TRUE zonder VT_Client, zie hieronder
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
@@ -96,9 +96,8 @@ Zoals bij VT_Client 0.16 (veldtest op een Fendt):
 - `diag.foreignFrames` moet 0 blijven: anders laat het filter van de CM CAN frames door die niet voor ons zijn
   (`lastForeignId`). Kijk dan *Receive and process all messages* en `rxProxyIndex` (hex) na.
 - `diag.ctsCount`: CTS van de TC tijdens het sturen van de beschrijving. Blijft hij 0, dan antwoordt de TC niet.
-- Met `tcAddress := 16#FF` zoekt de FB de TC zelf (tot 5 s) en zoekt hij opnieuw als het statusbericht 6 s wegblijft
-  (`tcResearches`): het adres van een terminal is niet altijd hetzelfde. Een nieuw `tcAddress` van buiten
-  (bv. ISO_Network) → opnieuw aanmelden (`tcAddressChanges`).
+- Het adres van de TC komt van ISO_Network. Zolang `tcAddress` 16#FF is, wacht de FB ('wacht op tcAddress'). Een
+  nieuw `tcAddress` → opnieuw aanmelden (`tcAddressChanges`).
 - Na een fout (9xx) meldt de FB zich na `restartDelay` (standaard 5 s) vanzelf opnieuw aan; `restarts` en
   `lastError` blijven staan. Niet na 909 (adres verloren).
 - Tijdens het sturen van de beschrijving staan hoogstens 48 van de 64 frames in de wachtrij, zodat het statusbericht
@@ -106,8 +105,7 @@ Zoals bij VT_Client 0.16 (veldtest op een Fendt):
 
 ## Wat er gebeurt
 
-1. Met `tcAddress = 16#FF`: vraagt iedereen om zijn adresclaim, kiest de TC (functie 130, instantie 0 eerst; anders
-   de bron van een TC-statusbericht; anders 16#F7) en zet dan pas zijn filters.
+1. Zet zijn filters voor het gegeven `tcAddress` (met `ownClaim` claimt hij daarna ons adres).
 2. Wacht `startupDelay` (6 s) en op het statusbericht van de TC, stuurt Working Set Master en elke 2 s zijn status.
 3. Wisselt versies uit (wij: versie 3, documentatie + TC-GEO + sectiebesturing, 1 boom, n secties).
 4. Maakt de beschrijving klaar met `par.sectionCount` secties en de maten uit `par` (Y uit de breedtes als
