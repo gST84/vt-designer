@@ -1,4 +1,4 @@
-# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.6)
+# ISO_Network: ISOBUS-adressen zoeken en bijhouden (versie 0.7)
 
 Eén FB die de adressen op de bus zoekt, los van VT_Client en TC_Client. Nodig omdat de terminal niet
 altijd hetzelfde adres heeft: op de Fendt stond de VT de ene keer op `16#26`, de andere keer op `16#84`.
@@ -79,3 +79,5 @@ verandert. Valt `vtFound` of `addressReady` weg, dan stoppen ze en starten ze op
 - Op de Fendt hebben FB en F7 allebei functie 130. Vanaf 0.6 kiest hij voor `tcAddress` eerst het toestel dat een
   TC Status stuurt (`nodes[].isTc`, `diag.tcStatusSeen`, `diag.lastTcStatusFrom`), dus F7. De status komt om de 2 s:
   in de eerste seconden kan `tcAddress` nog FB zijn en daarna naar F7 gaan; TC_Client meldt zich dan opnieuw aan.
+  Vanaf 0.7 blijft de laatste bron van TC Status 6 s gelden, ook als de tabel bij een nieuwe zoekronde gewist wordt
+  (anders sprong `tcAddress` even naar FB en begon TC_Client opnieuw).
