@@ -1,8 +1,8 @@
-# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.2)
+# ECU_Client: tractordata ontvangen, alles in één blok (versie 0.3)
 
 Ontvangt de berichten van de tractor-ECU (TECU) en zet ze in `"typeIsoTractor"`: motor, wiel- en grondsnelheid,
 Machine Selected Speed, achter- en voorhef, aftakassen, aux-ventielen, positie en richting. Zoals VT_Client en
-TC_Client doet één blok alles: receive proxy, ontvangstfilter, de tractor-ECU zoeken, diagnose en herstarten.
+TC_Client doet één blok alles: receive proxy, ontvangstfilter, diagnose en herstarten. Het adres van de tractor-ECU komt van ISO_Network.
 Het decoderen gebeurt met `ISO_TractorDecode` (map `tia_isobus_decoder`) als multi-instance, dus met dezelfde
 datatypes en schaling als de decoder.
 
@@ -24,7 +24,9 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
 ## Hardware
 
 - **Eigen receive proxy** (niet die van VT_Client, TC_Client of ISO_Network) met *Receive and process all messages*
-  = **No**: het blok zet zelf 10 tot 16 filters (exacte ID's van de tractor-ECU).
+  = **No** en **één** filterrij die niets doorlaat: Format All, Bit mask `1FFFFFFF`, Message type All, Bit verification
+  `1FFFFFFF`. Dan gelden enkel de runtime-filters van het blok (10 tot 16 exacte ID's van de tractor-ECU). Met andere
+  rijen in de proxy werkten bij TC_Client maar enkele runtime-filters.
 - De index in de proxytabel van TIA staat in **hex**: "14 hex" = `rxProxyIndex := 16#14`. Geef nooit
   de index van een andere proxy (bv. die van TC_Client): het blok overschrijft dan het filter van dat blok.
 - **Doorvoer:** de LCan-receive-FB geeft 1 frame per 2 aanroepen. De tractor stuurt ongeveer 100 tot 160 frames/s
@@ -35,7 +37,7 @@ Maak een global DB `TractorData` met `tractor : "typeIsoTractor"`.
 
 ```
 "ECU_Client_DB"(enable       := TRUE,
-                tecuAddress  := "ISO_Network_DB".tecuAddress,   // of 16#FF: zelf zoeken
+                tecuAddress  := "ISO_Network_DB".tecuAddress,   // 16#FF = wachten
                 canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                 hwIdCmCan    := <systeemconstante CM CAN>,
                 rxProxyIndex := 16#14,
@@ -53,16 +55,15 @@ het adres, dan zet het blok het filter opnieuw (`diag.addressChanges`).
 
 ## Wat er gebeurt
 
-- **Zoeken** (`tecuAddress = 16#FF`): tot 3 s alles ontvangen. Een adresclaim met functie 134 (tractor-ECU) heeft
-  voorrang; anders de bron van de wielsnelheid (65096) of de motorberichten (61444). Machine Selected Speed telt niet
-  mee: die kan ook van de terminal komen (op de Fendt 16#82).
+- **Adres** (vanaf 0.3): het blok zoekt niet meer zelf. Zolang `tecuAddress` 16#FF is, wacht het
+  ('wacht op tecuAddress (ISO_Network)'). `receiveAll` is weg: alles ontvangen ging met `ignoreRcvFilterSetting`
+  TRUE, en daarmee kwam op de CM CAN niets binnen.
 - **Filter**: motor, wiel- en grondsnelheid, MSS, achter- en voorhef, achterste en voorste aftakas met `priority`
   (standaard 3), positie en richting met `navPriority` (standaard 6), en `auxValveCount` aux-ventielen (0 tot 6).
   Een J1939-ID bevat de prioriteit: stuurt de tractor een bericht met een andere prioriteit, dan komt het niet door.
-  Kijk dan met CAN_IdSpy welke ID's er zijn, of zet `receiveAll := TRUE` (geen filter, het blok filtert zelf op
-  bronadres; enkel op een rustige bus).
+  Kijk dan met CAN_IdSpy welke ID's er zijn en pas `priority`/`navPriority` aan (op de Fendt: hef `0CFE469A`, prioriteit 3).
 - **Tractor-ECU weg** (`lostTime`, standaard 2 s, niets ontvangen): `tractorLostCount` stijgt en `receiving` valt
-  weg. Met `tecuAddress = 16#FF` zoekt het blok opnieuw (`researches`).
+  weg. Een nieuw `tecuAddress` van ISO_Network → filter opnieuw (`addressChanges`).
 - **Na een fout** (900: filter niet gezet) start het blok na `restartDelay` (5 s) vanzelf opnieuw; `restarts` en
   `lastError` blijven staan.
 - Elk bericht in `tractor` heeft een `stat.valid` (ontvangen binnen `timeoutFast` of `timeoutSlow`).

@@ -1,16 +1,15 @@
 // =====================================================================
-//  ECU_Client-datatypes versie 0.1 (2026-11-30), horen bij ECU_Client 0.1 en 0.2
+//  ECU_Client-datatypes versie 0.2 (2026-12-01), horen bij ECU_Client 0.3
 //  Importeren na 01_ISO_Types.udt (tia_isobus_decoder) en vóór 02_ECU_Client.scl.
+//  Versie 0.2 – 2026-12-01 – typeEcuDiag: tecuDiscovered, foundByClaim en researches weg (geen zoeken meer).
 //  Versie 0.1 – 2026-11-30 – eerste versie.
 // =====================================================================
 
 TYPE "typeEcuDiag"
-VERSION : 0.1
+VERSION : 0.2
    STRUCT
       stateText : String[40];   // leesbare toestand
       tecuUsed : Byte;   // gebruikt adres van de tractor-ECU
-      tecuDiscovered : Bool;   // zelf gevonden (tecuAddress = 16#FF)
-      foundByClaim : Bool;   // gevonden aan zijn adresclaim (functie 134), anders aan zijn snelheidsberichten
       nFilters : USInt;   // ontvangstfilters gezet (max. 16)
       filterStatus : Word;
       rcvStatus : Word;
@@ -20,7 +19,6 @@ VERSION : 0.1
       foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
       lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
       tractorLostCount : UDInt;   // keren dat lostTime geen bericht van de tractor-ECU kwam
-      researches : UDInt;   // keren dat opnieuw gezocht werd (tecuAddress = 16#FF)
       addressChanges : UDInt;   // keren dat tecuAddress van buiten veranderde (blijft staan)
       restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
       lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
