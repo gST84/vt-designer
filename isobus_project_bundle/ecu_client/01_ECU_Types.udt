@@ -1,0 +1,83 @@
+// =====================================================================
+//  ECU_Client-datatypes versie 0.6 (2026-12-01), horen bij ECU_Client 0.7
+//  Versie 0.6 – 2026-12-01 – typeEcuDiag: filterResets (filter opnieuw gezet na vreemde frames, vanaf ECU_Client 0.7).
+//  Importeren na 01_ISO_Types.udt (tia_isobus_decoder) en vóór 02_ECU_Client.scl.
+//  Versie 0.5 – 2026-12-01 – typeEcuLights en lightsFrames weg: verlichting zit nu in typeIsoTractor.lights.
+//  Versie 0.4 – 2026-12-01 – typeEcuLights (verlichting, Lighting Command); typeEcuDiag: lightsFrames.
+//  Versie 0.3 – 2026-12-01 – opdrachten aan de tractor (klasse 3): typeEcuCommand, typeEcuCmdHitch/Pto/Valve;
+//  typeEcuDiag: cmdFrames, cmdLate, cmdSendErrors, cmdSendStatus.
+//  Versie 0.2 – 2026-12-01 – typeEcuDiag: tecuDiscovered, foundByClaim en researches weg (geen zoeken meer).
+//  Versie 0.1 – 2026-11-30 – eerste versie.
+// =====================================================================
+
+TYPE "typeEcuDiag"
+VERSION : 0.6
+   STRUCT
+      stateText : String[40];   // leesbare toestand
+      tecuUsed : Byte;   // gebruikt adres van de tractor-ECU
+      nFilters : USInt;   // ontvangstfilters gezet (max. 16)
+      filterStatus : Word;
+      rcvStatus : Word;
+      rxFrames : UDInt;   // ontvangen frames
+      rxPerSecond : UInt;   // frames in de laatste seconde (1 frame per 2 aanroepen: zie README)
+      decodedFrames : UDInt;   // herkende tractorberichten
+      foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
+      lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
+      filterResets : UDInt;   // keren dat het filter opnieuw gezet is na vreemde frames (vanaf ECU_Client 0.7)
+      tractorLostCount : UDInt;   // keren dat lostTime geen bericht van de tractor-ECU kwam
+      addressChanges : UDInt;   // keren dat tecuAddress van buiten veranderde (blijft staan)
+      restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
+      lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
+      cmdFrames : UDInt;   // verstuurde opdrachten (vanaf ECU_Client 0.4)
+      cmdLate : UDInt;   // opdrachten die niet binnen cmdPeriod weg raakten
+      cmdSendErrors : UDInt;   // fouten of time-outs van de transmit proxy
+      cmdSendStatus : Word;   // laatste foutstatus van LCan_SendTransparentMessage
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeEcuCmdHitch"
+VERSION : 0.1
+   STRUCT
+      enable : Bool;   // TRUE = deze opdracht sturen
+      position_pct : Real;   // gevraagde hefpositie 0..100 % (0,4 %/bit)
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeEcuCmdPto"
+VERSION : 0.1
+   STRUCT
+      enable : Bool;   // TRUE = deze opdracht sturen
+      speedOk : Bool;   // TRUE = speed_rpm meesturen, FALSE = "geen opdracht" voor het toerental
+      speed_rpm : Real;   // gevraagd toerental (0,125 rpm/bit)
+      engage : USInt := 3;   // 0 = uitschakelen, 1 = inschakelen, 3 = geen opdracht
+      mode1000 : USInt := 3;   // 0 = 540, 1 = 1000, 3 = geen opdracht
+      economy : USInt := 3;   // 0 = uit, 1 = aan, 3 = geen opdracht
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeEcuCmdValve"
+VERSION : 0.1
+   STRUCT
+      enable : Bool;   // TRUE = deze opdracht sturen
+      flow_pct : Real;   // debiet 0..100 % (0,4 %/bit)
+      state : USInt := 15;   // 0 = blokkeren, 1 = uitschuiven, 2 = intrekken, 3 = zweven, 15 = geen opdracht
+      failSafe : USInt := 3;   // 0 = blokkeren, 1 = zweven, 3 = geen opdracht
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeEcuCommand"
+VERSION : 0.1
+   STRUCT
+      rearHitch : "typeEcuCmdHitch";   // PGN 65090 Hitch and PTO Commands
+      frontHitch : "typeEcuCmdHitch";
+      rearPto : "typeEcuCmdPto";
+      frontPto : "typeEcuCmdPto";
+      auxValve : Array[0..15] of "typeEcuCmdValve";   // PGN 65072 + n Auxiliary Valve Command
+   END_STRUCT;
+
+END_TYPE
+

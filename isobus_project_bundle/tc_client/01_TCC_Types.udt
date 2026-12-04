@@ -1,6 +1,12 @@
 // =====================================================================
+//  TC_Client-datatypes versie 0.6 (2026-12-01), horen bij TC_Client 0.12 tot 0.16
+//  Versie 0.6 – 2026-12-01 – typeTccDiag: filterResets (filter opnieuw gezet na vreemde frames, vanaf TC_Client 0.16).
 //  TC_Client – PLC-datatypes. Eerst importeren.
 //  Eigen namen (typeTcc…/typeTc…): los van vt_client, beide kunnen samen in een project.
+//  Versie 0.5 – 2026-12-01 – typeTccDiag: lastTcMsg, lastTcPrio, tcMsgCount (wat de TC ons laatst stuurde).
+//  Versie 0.4 – 2026-12-01 – typeTccDiag: tcDiscovered, devicesSeen en tcResearches weg (geen zoeken meer).
+//  Versie 0.3 – 2026-11-30 – typeTccDiag: tellers zoals bij VT_Client (tcStatusCount, ctsCount, foreignFrames,
+//  lastForeignId, tcLostCount, tpAbortsSent, restarts, lastError, tcResearches, tcAddressChanges).
 //  Versie 0.2 – 2026-11-25 – typeTccDiag: tcUsed, tcDiscovered, devicesSeen.
 //  Versie 0.1 – 2026-11-25
 // =====================================================================
@@ -69,7 +75,7 @@ VERSION : 0.1
 END_TYPE
 
 TYPE "typeTccDiag"
-VERSION : 0.2
+VERSION : 0.5
    STRUCT
       stateText : String[40];   // leesbare toestand
       tcSeen : Bool;   // statusbericht van de TC ontvangen
@@ -100,8 +106,19 @@ VERSION : 0.2
       rxFrames : UDInt;
       txFrames : UDInt;
       tcUsed : Byte;   // gebruikt TC-adres
-      tcDiscovered : Bool;   // zelf gevonden (tcAddress = 16#FF)
-      devicesSeen : USInt;   // toestellen die op de vraag naar hun adresclaim antwoordden
+      tcStatusCount : UDInt;   // statusberichten van onze TC ontvangen (1 per 2 s)
+      ctsCount : UDInt;   // CTS (TP en ETP) van de TC voor onze beschrijving
+      foreignFrames : UDInt;   // frames die het filter had moeten tegenhouden (0 = filter werkt)
+      lastForeignId : DWord;   // CAN-ID van het laatste zo'n frame
+      filterResets : UDInt;   // keren dat het filter opnieuw gezet is na vreemde frames (vanaf TC_Client 0.16)
+      tcLostCount : UDInt;   // keren dat 6 s geen statusbericht kwam (opnieuw aanmelden)
+      tpAbortsSent : UDInt;   // TP/ETP-aborts die wij stuurden
+      restarts : UDInt;   // automatische herstarts na een fout (blijft staan)
+      lastError : Int;   // laatste fouttoestand (9xx) vóór een automatische herstart (blijft staan)
+      tcAddressChanges : UDInt;   // keren dat tcAddress van buiten veranderde (opnieuw aangemeld, blijft staan)
+      tcMsgCount : UDInt;   // procesdataberichten van de TC aan ons (vanaf TC_Client 0.12)
+      lastTcMsg : Byte;   // eerste byte van het laatste (bv. 16#71 = antwoord op de overdracht, 16#91 = op activeren)
+      lastTcPrio : Byte;   // prioriteit daarvan (3 = 0C.., 6 = 18..)
    END_STRUCT;
 
 END_TYPE

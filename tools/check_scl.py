@@ -20,6 +20,8 @@ def check(scl, udt):
         declared=set(re.findall(r'^\s*(\w+)\s*:', decl, re.M))
         missing=set(re.findall(r'(?<![0-9A-Za-z_])#(\w+)',code))-declared-{name}
         if missing: ok=False; print(name,'niet gedeclareerd:',sorted(missing))
+        bad=sorted(d for d in declared if d.upper() in ('EN','ENO','NAME','RET_VAL'))   # gereserveerd in TIA
+        if bad: ok=False; print(name,'gereserveerde naam:',bad)
         vt={mm.group(1):mm.group(2) for mm in re.finditer(r'^\s*(\w+)\s*:\s*(?:Array\[[^\]]*\] of )?"(\w+)"',decl,re.M)}
         nc=re.sub(r'//.*','',body)
         for var,member in set(re.findall(r'#(\w+)(?:\[[^\]]*\])?\.(\w+)',nc)):

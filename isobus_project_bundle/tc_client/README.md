@@ -1,8 +1,8 @@
-# TC_Client: werktuig voor de task controller (TIA Portal)
+# TC_Client: werktuig voor de task controller (TIA Portal), versie 0.16
 
 De task controller (TC) van een terminal stuurt volgens een taakkaart secties aan/uit en instelwaarden
 (dosis, diepte, hoogte, …) naar het werktuig, en verzamelt werkelijke waarden en totalen voor de documentatie
-(ISO 11783-10). `TC_Client` doet dat voor de PLC, naast `VT_Client` (zelfde adres en NAME).
+(ISO 11783-10). `TC_Client` doet dat voor de PLC, naast `VT_Client` (zelfde adres en NAME, geclaimd door `ISO_Network`).
 
 | Bestand | Herkomst |
 |---|---|
@@ -16,12 +16,33 @@ De task controller (TC) van een terminal stuurt volgens een taakkaart secties aa
 
 In de CM CAN (CAN transparent) naast die van `VT_Client`:
 
-1. **Een receive proxy voor TC-verkeer** (bv. index 4) en **een tweede transmit proxy**. `TC_Client` en
+1. **Een receive proxy voor TC-verkeer** en **een tweede transmit proxy**. Bij de receive proxy:
+   *Receive and process all messages* = **No** (de FB zet zelf zijn filters). De index in de proxytabel van TIA
+   staat in **hex**: "11 hex" = `rxProxyIndex := 16#11`. `TC_Client` en
    `VT_Client` mogen geen proxy delen: elk blok schrijft elke cyclus zijn proxy-uitgangen.
+
+   ### HW-config van de receive proxy (handleiding CM CAN, p. 64-68)
+
+*Receive and process all messages* = **No**, met **één** filterrij die alles doorlaat tot de FB zijn runtime-filter zet:
+
+| Format | Bit mask for ID | Message type | Bit verification of ID |
+|---|---|---|---|
+| All | `00000000` | All | `00000000` |
+
+Uit de handleiding van de CM CAN (01/2023):
+- p. 67: *"The data record overwrites all filters of the receive proxy."* Het runtime-filter van de FB **vervangt** de
+  HW-rijen; maximaal 16 filters per proxy.
+- p. 67: *"If a bit in "Mask" is "0", the received CAN messages are not checked"*: mask `00000000` laat alles door.
+- p. 65: uitgangsbyte 0 bit 6 van de proxy = 1 negeert het filter (moet 0 zijn); ingangsbyte 0 bit 6 = 0 "A valid
+  receive filter is set", 1 = geen geldig filter.
+- Of het runtime-filter een herstart van de module overleeft, staat er niet in. Daarom zet de FB (vanaf TC_Client 0.16,
+  VT_Client 0.23, ECU_Client 0.7) zijn filter **vanzelf opnieuw** als er `foreignLimit` (10) vreemde frames binnen 5 s
+  komen (`diag.filterResets`). Met mask `00000000` merk je een verloren filter dus aan vreemde frames, niet aan stilte.
+  Loopt `filterResets` elke 5 s op, dan neemt de proxy het filter niet aan: kijk dan de twee bits hierboven na.
 2. Tags op de beginadressen, met de types `LCan_typeRcvIn/OutTransparentMessage` en
    `LCan_typeSendIn/OutTransparentMessage`.
-3. `VT_Client` (vanaf 0.5, `vtAddress := 16#FF`) beantwoordt zelf de verzoeken van alle functies van de terminal, ook
-   van de TC. Met een vast `vtAddress`: zet `otherAddress2 := 16#F7` (adres van de TC).
+3. De adressen komen van `ISO_Network` (vanaf 0.8 zoekt TC_Client de TC niet meer zelf). Zet bij VT_Client
+   `otherAddress2 := "ISO_Network_DB".tcAddress`, zodat VT_Client ook de verzoeken van de TC beantwoordt.
 
 De CM CAN nam op de testbank een gewijzigde filterlijst pas over na een spanningsonderbreking. Komt een TC-bericht
 nooit binnen (`diag.rxFrames` blijft 0 terwijl de TC er is): station even spanningsloos maken.
@@ -34,10 +55,9 @@ Na een wijziging van het werktuig in de designer: de drie geëxporteerde bestand
 ## Aanroepen (elke cyclus, na VT_Client)
 
 ```
-"TC_Client_DB"(enable       := "VT_Client_DB".running,   // adres geclaimd door VT_Client
-               myAddress    := 16#90,
-               tcAddress    := 16#FF,                    // zelf zoeken (functie 130), of vast bv. 16#F7
-               ownClaim     := FALSE,                    // TRUE zonder VT_Client, zie hieronder
+"TC_Client_DB"(enable       := "ISO_Network_DB".addressReady AND "ISO_Network_DB".tcFound,   // adres geclaimd door ISO_Network
+               myAddress    := "ISO_Network_DB".freeAddress,
+               tcAddress    := "ISO_Network_DB".tcAddress,   // 16#FF = wachten tot ISO_Network de TC kent
                canStatus    := "PLC_1.CM CAN_1.CAN transparent.Status",
                hwIdCmCan    := <systeemconstante CM CAN>,
                rxProxyIndex := 4,
@@ -70,25 +90,34 @@ END_FOR;
 "TC_Io".out.actual[1] := #gemetenDosis;   // in de eenheid van de instelwaarde, bv. L/ha
 ```
 
-Gebruik dezelfde NAME-ingangen als bij `VT_Client` (standaard zijn ze gelijk).
+De NAME-ingangen (`nameIdentity` …) gebruikt de FB enkel nog in de werktuigbeschrijving: zet ze gelijk aan die van
+`ISO_Network` (`ownIdentity`, `ownManufacturer`, `nameFunction` …; standaard zijn ze gelijk).
 
-### Zonder VT_Client
+### Adresclaim (vanaf 0.10)
 
-Een TC zonder VT (bv. een task controller op een robot) negeert berichten van een adres dat nooit geclaimd werd.
-Draait er geen `VT_Client`, zet dan `ownClaim := TRUE` en koppel `enable` niet aan `"VT_Client_DB".running`.
-`TC_Client` (vanaf 0.3) doet dan zelf het adresbeheer (ISO 11783-5):
+`TC_Client` claimt geen adres meer: dat doet `ISO_Network` (vanaf 0.6) met één NAME voor de hele werkset. Ook
+zonder VT_Client (bv. enkel een task controller) volstaat dus `ISO_Network` met `claimAddress := TRUE`. De ingang
+`ownClaim` en fout 909 zijn weg.
 
-- bij het starten Address Claimed sturen met de NAME en 250 ms wachten;
-- Request for Address Claimed van de TC en van 0xFE beantwoorden, andere verzoeken aan ons met een NACK;
-- claimt een toestel met voorrang (lagere NAME) ons adres: Cannot Claim sturen en stoppen (909).
+## Problemen zoeken (vanaf versie 0.5)
 
-Nooit `ownClaim := TRUE` samen met een draaiende `VT_Client`: dan beheren twee blokken hetzelfde adres. De
-filterlijst groeit naar 16 identifiers; neemt de CM CAN die niet over, het station even spanningsloos maken.
+Zoals bij VT_Client 0.16 (veldtest op een Fendt):
+
+- `diag.tcStatusCount` hoort elke 2 s met 1 op te lopen. Valt de TC 6 s stil, dan stijgt `tcLostCount` en meldt de
+  FB zich opnieuw aan (een lopende overdracht wordt eerst afgebroken, `tpAbortsSent`).
+- `diag.foreignFrames` moet 0 blijven: anders laat het filter van de CM CAN frames door die niet voor ons zijn
+  (`lastForeignId`). Kijk dan *Receive and process all messages* en `rxProxyIndex` (hex) na.
+- `diag.ctsCount`: CTS van de TC tijdens het sturen van de beschrijving. Blijft hij 0, dan antwoordt de TC niet.
+- Het adres van de TC komt van ISO_Network. Zolang `tcAddress` 16#FF is, wacht de FB ('wacht op tcAddress'). Een
+  nieuw `tcAddress` → opnieuw aanmelden (`tcAddressChanges`).
+- Na een fout (9xx) meldt de FB zich na `restartDelay` (standaard 5 s) vanzelf opnieuw aan; `restarts` en
+  `lastError` blijven staan.
+- Tijdens het sturen van de beschrijving staan hoogstens 48 van de 64 frames in de wachtrij, zodat het statusbericht
+  er altijd tussen kan.
 
 ## Wat er gebeurt
 
-1. Met `tcAddress = 16#FF`: vraagt iedereen om zijn adresclaim, kiest de TC (functie 130, instantie 0 eerst; anders
-   de bron van een TC-statusbericht; anders 16#F7) en zet dan pas zijn filters.
+1. Zet zijn filters voor het gegeven `tcAddress` (het adres is al geclaimd door `ISO_Network`).
 2. Wacht `startupDelay` (6 s) en op het statusbericht van de TC, stuurt Working Set Master en elke 2 s zijn status.
 3. Wisselt versies uit (wij: versie 3, documentatie + TC-GEO + sectiebesturing, 1 boom, n secties).
 4. Maakt de beschrijving klaar met `par.sectionCount` secties en de maten uit `par` (Y uit de breedtes als
@@ -119,5 +148,13 @@ te testen: het werktuig hoort in de TC of de toestellenlijst van de terminal te 
 ## Nog na te kijken bij het testen
 
 - **Niet gecompileerd**: geschreven zonder TIA Portal.
-- De prioriteit waarmee de TC procesdata stuurt verschilt per terminal; de FB filtert op 3, 5, 6 en 7.
+- De prioriteit waarmee de TC procesdata en zijn statusbericht stuurt, verschilt per terminal; de FB filtert vanaf
+  0.6 op 3, 5, 6 en 7 (in 0.5 het statusbericht enkel op 6 en 7: op de Fendt kwam er dan niets binnen).
+- `maxFilters` (vanaf 0.15 standaard **16**; 0.11 tot 0.14: 5). Met andere rijen in de HW-config van de proxy kwam met 14
+  filterregels enkel de eerste binnen; met één rij `1FFFFFFF`/`1FFFFFFF` werken ze allemaal (zie Hardware). Oud:
+  met 5 alles. De eerste 5 regels zijn wat de Fendt nodig heeft: status (prioriteit 3), procesdata aan ons (prioriteit 3), TP.CM,
+  NACK aan ons en (vanaf 0.12) procesdata aan ons met prioriteit 6; ETP.CM (enkel voor > 1785 bytes) is regel 6. Een terminal die andere prioriteiten gebruikt, heeft een groter `maxFilters` nodig (tot 14).
 - Meetopdrachten op afstand en min/max-drempels worden aanvaard maar niet gebruikt (enkel tijd en verandering).
+
+- Vanaf 0.12: `diag.lastTcMsg` = eerste byte van het laatste procesdatabericht van de TC aan ons (16#11 label,
+  16#51 geheugen, 16#71 antwoord op de overdracht, 16#91 activeren), `lastTcPrio` de prioriteit, `tcMsgCount` het aantal.

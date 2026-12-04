@@ -56,11 +56,13 @@ END_VAR
 // Eén frame per 2 à 3 aanroepen (de handshake van de CM CAN blijft): roep de blokken daarom meerdere
 // keren per cyclus aan. 10× bij een cyclus van 10 ms haalt ongeveer de snelheid van de S7-testbank.
 FOR i := 1 TO 10 DO
-    vt(enable := TRUE, myAddress := 16#90, vtAddress := 16#FF, canNet := 0, rxProxyIndex := 2,
+    vt(enable := TRUE, myAddress := 16#90, vtAddress := 16#26,   (* adres van de VT; 16#FF = wachten *)
+       canNet := 0, rxProxyIndex := 2,
        poolSize := VT_Pool.size, chunkCount := VT_Pool.chunkCount,
        pool := VT_Pool.data, chunkStart := VT_Pool.chunkStart, chunkLength := VT_Pool.chunkLength,
        num := VT_Io.sys.num, str := VT_Io.sys.str, flag := VT_Io.sys.flag, key := VT_Io.sys.key, ctrl := VT_Io.sys.ctrl);
-    tc(enable := vt.running, myAddress := 16#90, tcAddress := 16#FF, canNet := 0, rxProxyIndex := 4,
+    tc(enable := vt.running, myAddress := 16#90, tcAddress := 16#F7,   (* adres van de TC *)
+       canNet := 0, rxProxyIndex := 4,
        info := TC_Pool.info, sectionCount := TC_Io.par.sectionCount, autoLayout := TC_Io.par.autoLayout,
        pool := TC_Pool.data, objStart := TC_Pool.objStart, objLength := TC_Pool.objLength, objSection := TC_Pool.objSection,
        patchOffset := TC_Pool.patchOffset, patchKind := TC_Pool.patchKind, patchSection := TC_Pool.patchSection,
@@ -73,7 +75,9 @@ TC_IoMap();
 // eigen logica met VT_Io.out / VT_Io.in en TC_Io.in / TC_Io.out, zoals in TIA
 ```
 
-Zonder VT (enkel een task controller): `tc(enable := TRUE, ownClaim := TRUE, …)` en `vt` niet aanroepen.
+Het adres claimt `ISO_Network` (in de export vanaf ISO_Network 0.6). Roep hem vóór `vt` en `tc` aan met een eigen
+ontvanger en zender en geef `net.freeAddress` als `myAddress` door; `enable` van `vt`/`tc` pas met `net.addressReady`.
+Zonder VT (enkel een task controller): `vt` niet aanroepen, `net` en `tc` blijven.
 
 ## Tractordecoder
 

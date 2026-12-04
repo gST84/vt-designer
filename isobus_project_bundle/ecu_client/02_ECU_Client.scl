@@ -1,0 +1,551 @@
+// =====================================================================
+//  ECU_Client versie 0.7 (2026-12-01)
+//  ECU_Client: S7-1500 + ET 200SP CM CAN ontvangt de berichten van de tractor-ECU (TECU) en zet ze
+//  in "typeIsoTractor" (motor, wiel- en grondsnelheid, Machine Selected Speed, hef, aftakas,
+//  aux-ventielen, positie en richting). Alles in één blok, zoals VT_Client en TC_Client:
+//    - eigen receive proxy met ontvangstfilter (exacte ID's van de TECU, max. 16);
+//    - tecuAddress komt van ISO_Network (16#FF = wachten);
+//    - nieuw tecuAddress van buiten (bv. ISO_Network) → filter opnieuw zetten;
+//    - na een fout vanzelf opnieuw starten; diag zoals bij VT_Client.
+//  Het decoderen zelf doet ISO_TractorDecode (tia_isobus_decoder) als multi-instance: zelfde schaling
+//  en zelfde datatypes. Vanaf 0.4 kan het blok ook opdrachten sturen (ISO 11783-7, tractor klasse 3): hef, aftakas
+//  en aux-ventielen (commandEnable, cmd, eigen transmit proxy, myAddress van ISO_Network).
+//
+//  Vereist: Siemens-bibliotheek LCan, 01_ISO_Types.udt (0.2) en 02_ISO_TractorDecode.scl (tia_isobus_decoder),
+//  01_ECU_Types.udt.
+//  Versie 0.7 – 2026-12-01 – filter vanzelf opnieuw zetten tijdens het ontvangen: komen er foreignLimit (10) vreemde
+//  frames binnen 5 s, dan zet het blok zijn runtime-filter opnieuw (diag.filterResets). Volgens de handleiding van de
+//  CM CAN (p. 67) vervangt het runtime-filter alle filters van de proxy; na een herstart van de module geldt weer de
+//  HW-regel (mask 00000000 = alles door). UDT 0.6.
+//  Versie 0.6 – 2026-12-01 – verlichting nu in tractor.lights (ISO_TractorDecode 0.2 decodeert PGN 65089), zoals de
+//  andere tractordata; uitgang lights en typeEcuLights weg. Vereist 01_ISO_Types.udt 0.2. UDT 0.5.
+//  Versie 0.5 – 2026-12-01 – verlichting: Lighting Command van de tractor (PGN 65089, 16#FE41) ontvangen en
+//  per lamp in de uitgang lights zetten (werkt ook met contact aan en motor uit). Eén filter erbij, daarom
+//  auxValveCount nu max. 5 (samen 16 filters). UDT 0.4: typeEcuLights.
+//  Versie 0.4 – 2026-12-01 – opdrachten aan de tractor: Hitch and PTO Commands (PGN 65090) en Auxiliary Valve
+//  Command (PGN 65072 + n), elke cmdPeriod (100 ms) zolang commandEnable en cmd.<functie>.enable. UDT 0.3.
+//  Versie 0.3 – 2026-12-01 – opgekuist zoals VT_Client/TC_Client: niet meer zelf zoeken (dat doet ISO_Network),
+//  receiveAll weg en altijd ignoreRcvFilterSetting = FALSE (TRUE ontving niets op de CM CAN). Enkel runtime-filters:
+//  proxy met één HW-rij 1FFFFFFF/1FFFFFFF (zie README). UDT 0.2: tecuDiscovered, foundByClaim, researches weg.
+//  Versie 0.2 – 2026-12-01 – rxProxyIndex standaard 16#14: met 16#12 zette het blok zijn filter op de TC-proxy.
+//  Versie 0.1 – 2026-11-30 – eerste versie.
+// =====================================================================
+
+FUNCTION "ECU_Elapsed" : Time
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - ecu_client 0.7'
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.7
+//ecu_client versie 0.7 (2026-12-01)
+   VAR_INPUT
+      since : Time;
+      now : Time;
+   END_VAR
+   VAR_TEMP
+      t : Time;
+   END_VAR
+
+BEGIN
+	// ecu_client versie 0.7 (2026-12-01)
+	#t := #now - #since;
+	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
+	    #t := #t + T#24D_20H_31M_23S_647MS;
+	END_IF;
+	#ECU_Elapsed := #t;
+END_FUNCTION
+
+FUNCTION_BLOCK "ECU_Client"
+TITLE = 'ISOBUS tractor-ECU ontvangen (alles in één) - versie 0.7'
+{ S7_Optimized_Access := 'TRUE' }
+AUTHOR : 'Claude'
+FAMILY : ISOBUS
+VERSION : 0.7
+//ecu_client versie 0.7 (2026-12-01)
+//Elke cyclus aanroepen (liefst in een cyclische interrupt-OB van 2..5 ms: 1 frame per 2 aanroepen).
+//enable = TRUE start: filter zetten (of eerst de tractor-ECU zoeken), daarna ontvangen en decoderen in tractor.
+   VAR_INPUT
+      enable : Bool;   // TRUE = actief, positieve flank = (her)start
+      tecuAddress : Byte := 16#FF;   // adres van de tractor-ECU ("ISO_Network_DB".tecuAddress); 16#FF = wachten
+      canStatus : Byte;   // statusbyte van de CM CAN
+      hwIdCmCan : HW_IO;   // hardware-ID van de CM CAN (systeemconstante)
+      rxProxyIndex : Byte := 16#14;   // index van de EIGEN receive proxy (niet die van VT/TC); de proxytabel van TIA toont hem in hex: "14 hex" = 16#14
+      priority : Byte := 3;   // J1939-prioriteit van de snelle berichten (motor, snelheid, hef, aftakas, ventielen)
+      navPriority : Byte := 6;   // prioriteit van positie (65267) en richting/snelheid (65256)
+      auxValveCount : USInt := 5;   // aantal aux-ventielen (vanaf ventiel 0) in het filter, max. 5 (vanaf 0.5)
+      timeoutFast : Time := T#500MS;   // berichten van 100 ms: stat.valid valt weg na deze tijd
+      timeoutSlow : Time := T#3S;   // navigatie en aux-ventielen
+      lostTime : Time := T#2S;   // zo lang niets van de tractor-ECU → tractorLostCount
+      restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw starten; T#0S = blijven staan
+      foreignLimit : UInt := 10;   // vanaf 0.7: zoveel vreemde frames binnen 5 s → filter opnieuw zetten; 0 = uit
+      commandEnable : Bool;   // vanaf 0.4: TRUE = opdrachten uit cmd sturen (enkel met een geclaimd adres!)
+      myAddress : Byte := 16#FF;   // ons geclaimd adres ("ISO_Network_DB".freeAddress); 16#FF = niets sturen
+      cmdPriority : Byte := 3;   // prioriteit van de opdrachten
+      cmdPeriod : Time := T#100MS;   // herhaling van elke opdracht
+   END_VAR
+
+   VAR_OUTPUT
+      receiving : Bool;   // berichten van de tractor-ECU komen binnen (binnen lostTime)
+      error : Bool;   // gestopt met fout: zie diag
+      state : Int;
+      tecuUsed : Byte;   // gebruikt adres van de tractor-ECU (16#FF = nog niet gevonden)
+      commanding : Bool;   // vanaf 0.4: er gaan opdrachten naar de tractor
+      diag : "typeEcuDiag";
+   END_VAR
+
+   VAR_IN_OUT
+      tractor : "typeIsoTractor";   // bv. "TractorData".tractor
+      rxProxyIn : "LCan_typeRcvInTransparentMessage";   // eigen receive proxy (niet die van VT_Client, TC_Client of ISO_Network)
+      rxProxyOut : "LCan_typeRcvOutTransparentMessage";
+      cmd : "typeEcuCommand";   // vanaf 0.4: opdrachten (bv. "TractorData".cmd)
+      txProxyIn : "LCan_typeSendInTransparentMessage";   // vanaf 0.4: eigen transmit proxy (niet die van VT/TC/ISO_Network)
+      txProxyOut : "LCan_typeSendOutTransparentMessage";
+   END_VAR
+
+   VAR
+      setFilter : "LCan_SetTransparentFilter";
+      rcv : "LCan_RcvTransparentMessage";
+      decode : "ISO_TractorDecode";
+      filters : Array[0..15] of "LCan_typeTransparentFilter";
+      filterExec : Bool;
+      refilter : Bool;   // vanaf 0.7: filter opnieuw zetten tijdens het ontvangen
+      tRefilter : Time;
+      tForeignWin : Time;
+      foreignWin : UInt;   // vreemde frames in het lopende venster van 5 s
+      nFilters : USInt;
+      rxData : Array[0..7] of Byte;
+      rxAck : Bool;
+      rxClear : Bool;   // één aanroep TRUE: ontvangstbuffer van de proxy leegmaken
+      st : Int;   // 0 uit/wacht op tecuAddress, 1 filter, 2 wacht filter, 10 ontvangen, 9xx fout
+      tState : Time;
+      tLast : Time;   // laatste frame van de tractor-ECU
+      tError : Time;   // laatste cyclus zonder fout (voor restartDelay)
+      tSecond : Time;
+      rxCount : UInt;   // frames in de lopende seconde
+      edgeEnable : Bool;
+      lost : Bool;   // tractor-ECU weg gemeld (één keer tellen)
+      tecuUse : Byte := 16#FF;
+      snd : "LCan_SendTransparentMessage";
+      txId : DWord;
+      txData : Array[0..7] of Byte;
+      txExec : Bool;
+      txState : Int;   // 0 vrij, 1 bezig, 2 één cyclus execute = FALSE
+      tTx : Time;
+      tCmd : Time;   // laatste periode
+      pendHp : Bool;   // Hitch and PTO Commands nog te sturen in deze periode
+      pendValves : Word;   // bit n: ventiel n nog te sturen
+   END_VAR
+
+   VAR_TEMP
+      now : Time;
+      i : Int;
+      k : Int;
+      pf : Byte;
+      ps : Byte;
+      sa : Byte;
+      found : Bool;
+      autoRestart : Bool;
+      addrChange : Bool;
+      keepRestarts : UDInt;
+      keepError : Int;
+      keepChanges : UDInt;
+      prio : DWord;
+      navPrio : DWord;
+      nAux : Int;
+      fTmp : "LCan_typeTransparentFilter";
+      j : Int;
+      active : Bool;   // enable en een gekend tecuAddress
+      rcvOn : Bool;
+      newFrame : Bool;
+      cmdOn : Bool;
+      anyHp : Bool;
+      vMask : Word;
+      raw : DInt;
+      w : Word;
+      pid : DWord;
+   END_VAR
+
+
+BEGIN
+	// ecu_client versie 0.7 (2026-12-01)
+	REGION Voorbereiding
+	    #now := TIME_TCK();
+	    #newFrame := FALSE;
+
+	    // na een fout (9xx): na restartDelay vanzelf opnieuw starten (tError = laatste cyclus zonder fout)
+	    #active := #enable AND #tecuAddress <> 16#FF;   // zonder adres (ISO_Network nog niet klaar) niets doen
+	    #autoRestart := #active AND #edgeEnable AND #st >= 900 AND #restartDelay > T#0S
+	                    AND "ECU_Elapsed"(since := #tError, now := #now) >= #restartDelay;
+	    // tecuAddress van buiten (bv. ISO_Network) veranderd: filter opnieuw zetten op het nieuwe adres
+	    #addrChange := #active AND #edgeEnable AND #tecuAddress <> #tecuUse
+	                   AND #st >= 1 AND #st < 900;
+	    IF #addrChange THEN
+	        #diag.addressChanges := #diag.addressChanges + 1;
+	    END_IF;
+
+	    IF (#active AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
+	        #keepRestarts := #diag.restarts;
+	        #keepError := #diag.lastError;
+	        #keepChanges := #diag.addressChanges;
+	        IF #autoRestart THEN
+	            #keepRestarts := #keepRestarts + 1;
+	            #keepError := #st;
+	        END_IF;
+	        #diag.stateText := '';
+	        #diag.filterStatus := 0;
+	        #diag.rxFrames := 0;
+	        #diag.rxPerSecond := 0;
+	        #diag.decodedFrames := 0;
+	        #diag.foreignFrames := 0;
+	        #diag.lastForeignId := 0;
+	        #diag.tractorLostCount := 0;
+	        #diag.restarts := #keepRestarts;   // blijven staan, ook na een herstart
+	        #diag.lastError := #keepError;
+	        #diag.addressChanges := #keepChanges;
+	        #lost := FALSE;
+	        #tLast := #now;
+	        #tState := #now;
+	        #tecuUse := #tecuAddress;
+	        #st := 1;
+	    ELSIF NOT #active THEN
+	        #st := 0;
+	    END_IF;
+	    #edgeEnable := #active;
+	END_REGION
+
+	REGION Ontvangstfilter (eigen receive proxy)
+	    IF #st = 1 THEN
+	        #refilter := FALSE;
+	        FOR #i := 0 TO 15 DO
+	            #filters[#i].ignoreFilter := TRUE;
+	            #filters[#i].messageFilter := 1;   // alleen dataframes
+	            #filters[#i].messageIdFormat := 2;   // alleen 29-bit
+	            #filters[#i].messageId := 16#0;
+	        END_FOR;
+	        #prio := SHL(IN := BYTE_TO_DWORD(#priority AND 16#07), N := 26);
+	        #navPrio := SHL(IN := BYTE_TO_DWORD(#navPriority AND 16#07), N := 26);
+	        // ID = prioriteit, PGN, bronadres van de tractor-ECU
+	        #filters[0].messageId := #prio OR 16#00F00400 OR BYTE_TO_DWORD(#tecuUse);   // 61444 EEC1 motor
+	        #filters[1].messageId := #prio OR 16#00FE4800 OR BYTE_TO_DWORD(#tecuUse);   // 65096 wielsnelheid
+	        #filters[2].messageId := #prio OR 16#00FE4900 OR BYTE_TO_DWORD(#tecuUse);   // 65097 grondsnelheid
+	        #filters[3].messageId := #prio OR 16#00F02200 OR BYTE_TO_DWORD(#tecuUse);   // 61474 Machine Selected Speed
+	        #filters[4].messageId := #prio OR 16#00FE4500 OR BYTE_TO_DWORD(#tecuUse);   // 65093 achterhef
+	        #filters[5].messageId := #prio OR 16#00FE4600 OR BYTE_TO_DWORD(#tecuUse);   // 65094 voorhef
+	        #filters[6].messageId := #prio OR 16#00FE4300 OR BYTE_TO_DWORD(#tecuUse);   // 65091 achterste aftakas
+	        #filters[7].messageId := #prio OR 16#00FE4400 OR BYTE_TO_DWORD(#tecuUse);   // 65092 voorste aftakas
+	        #filters[8].messageId := #navPrio OR 16#00FEF300 OR BYTE_TO_DWORD(#tecuUse);   // 65267 positie
+	        #filters[9].messageId := #navPrio OR 16#00FEE800 OR BYTE_TO_DWORD(#tecuUse);   // 65256 richting/snelheid
+	        #filters[10].messageId := #prio OR 16#00FE4100 OR BYTE_TO_DWORD(#tecuUse);   // 65089 Lighting Command (vanaf 0.5)
+	        #k := 11;
+	        // aux-ventielen 0.. (65040.., PGN 16#FE10 + ventiel)
+	        #nAux := USINT_TO_INT(#auxValveCount);
+	        IF #nAux > 5 THEN
+	            #nAux := 5;
+	        END_IF;
+	        FOR #i := 0 TO #nAux - 1 DO
+	            #filters[#k].messageId := #prio OR 16#00FE1000 OR SHL(IN := INT_TO_DWORD(#i), N := 8) OR BYTE_TO_DWORD(#tecuUse);
+	            #k := #k + 1;
+	        END_FOR;
+	        // oplopend sorteren: zo hangt de werking niet af van hoe de module de lijst doorzoekt
+	        FOR #i := 1 TO #k - 1 DO
+	            FOR #j := #i TO 1 BY -1 DO
+	                IF DWORD_TO_UDINT(#filters[#j - 1].messageId) > DWORD_TO_UDINT(#filters[#j].messageId) THEN
+	                    #fTmp := #filters[#j];
+	                    #filters[#j] := #filters[#j - 1];
+	                    #filters[#j - 1] := #fTmp;
+	                ELSE
+	                    EXIT;
+	                END_IF;
+	            END_FOR;
+	        END_FOR;
+	        FOR #i := 0 TO #k - 1 DO
+	            #filters[#i].ignoreFilter := FALSE;
+	        END_FOR;
+	        #nFilters := INT_TO_USINT(#k);
+	        #diag.nFilters := #nFilters;
+	        #filterExec := FALSE;   // eerst 500 ms zonder ontvangen (toestand 2), dan het filter zetten (zoals TC_Client)
+	        #st := 2;
+	        #tState := #now;
+	    END_IF;
+
+	    #setFilter(execute := #filterExec OR #refilter,
+	               proxyIndex := #rxProxyIndex,
+	               hwIoOfTransparentModul := #hwIdCmCan,
+	               cntOfFilter := #nFilters,
+	               filterData := #filters);
+
+	    // vanaf 0.7: filter opnieuw zetten als er vreemde frames binnenkomen. Het runtime-filter vervangt alle filters
+	    // van de proxy (handleiding CM CAN p. 67); gaat het verloren (bv. herstart van de module), dan geldt weer de
+	    // HW-regel van de proxy, en die laat met mask 00000000 alles door.
+	    IF #refilter THEN
+	        IF #setFilter.done OR #setFilter.error OR "ECU_Elapsed"(since := #tRefilter, now := #now) > T#5S THEN
+	            #diag.filterStatus := #setFilter.status;
+	            #refilter := FALSE;
+	        END_IF;
+	    ELSIF #st = 10 AND NOT #filterExec AND #foreignLimit > 0 AND #foreignWin >= #foreignLimit
+	          AND "ECU_Elapsed"(since := #tRefilter, now := #now) >= T#5S THEN
+	        #refilter := TRUE;
+	        #tRefilter := #now;
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	        #diag.filterResets := #diag.filterResets + 1;
+	    END_IF;
+	    IF "ECU_Elapsed"(since := #tForeignWin, now := #now) >= T#5S THEN
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	    END_IF;
+
+	    IF #st = 2 THEN
+	        // ontvangen uit; na 500 ms het filter zetten (zoals CAN_IdSpy en TC_Client)
+	        IF NOT #filterExec AND "ECU_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	            #filterExec := TRUE;
+	        ELSIF #filterExec AND #setFilter.done THEN
+	            #filterExec := FALSE;
+	            #diag.filterStatus := #setFilter.status;
+	            #rxClear := TRUE;   // oude berichten uit de buffer
+	            #tLast := #now;
+	            #st := 10;
+	        ELSIF #setFilter.error OR "ECU_Elapsed"(since := #tState, now := #now) > T#5S THEN
+	            #diag.filterStatus := #setFilter.status;
+	            #filterExec := FALSE;
+	            #st := 900;
+	        END_IF;
+	    END_IF;
+	END_REGION
+
+	REGION Ontvangen (1 frame per 2 aanroepen: handshake met ackMessage)
+	    // enkel met het filter (toestand 10); in 1-2 uit, zodat de FB opnieuw start met het nieuwe filter
+	    #rcvOn := #st = 10;
+	    #rcv(enable := #rcvOn,
+	         canModulStatusByte := #canStatus,
+	         deviceType := FALSE,
+	         ignoreRcvFilterSetting := FALSE,   // TRUE: op de CM CAN kwam er dan niets binnen
+	         resetRcvMsgBuffer := #rxClear,
+	         ackMessage := #rxAck,
+	         inputArea := #rxProxyIn,
+	         outputArea := #rxProxyOut,
+	         messageData := #rxData);
+	    #diag.rcvStatus := #rcv.status;
+	    #rxClear := FALSE;   // flank: één aanroep is genoeg
+	    #rxAck := #rcv.valid AND NOT #rxAck;
+
+	    IF #rxAck THEN
+	        #diag.rxFrames := #diag.rxFrames + 1;
+	        #rxCount := #rxCount + 1;
+	        #pf := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 16));
+	        #ps := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 8));
+	        #sa := DWORD_TO_BYTE(#rcv.messageId);
+
+	        IF #st = 10 THEN
+	            // frame dat het filter had moeten tegenhouden?
+	            #found := FALSE;
+	            FOR #i := 0 TO USINT_TO_INT(#nFilters) - 1 DO
+	                IF #filters[#i].messageId = #rcv.messageId THEN
+	                    #found := TRUE;
+	                END_IF;
+	            END_FOR;
+	            IF NOT #found THEN
+	                #diag.foreignFrames := #diag.foreignFrames + 1;
+	            #foreignWin := #foreignWin + 1;
+	                #diag.lastForeignId := #rcv.messageId;
+	            END_IF;
+	            IF #sa = #tecuUse THEN
+	                #tLast := #now;
+	                #newFrame := TRUE;
+	            END_IF;
+	        END_IF;
+	    END_IF;
+
+	    // frames per seconde (zit hij tegen 1 frame per 2 aanroepen, dan gaan er berichten verloren)
+	    IF "ECU_Elapsed"(since := #tSecond, now := #now) >= T#1S THEN
+	        #diag.rxPerSecond := #rxCount;
+	        #rxCount := 0;
+	        #tSecond := #now;
+	    END_IF;
+	END_REGION
+
+	REGION Decoderen (ISO_TractorDecode, elke aanroep: ook voor de timeouts)
+	    #decode(newFrame := #newFrame,
+	            frameId := #rcv.messageId,
+	            frameExtended := TRUE,
+	            frameLength := 8,
+	            frameData := #rxData,
+	            filterSa := #tecuUse,
+	            timeoutFast := #timeoutFast,
+	            timeoutSlow := #timeoutSlow,
+	            tractor := #tractor);
+	    IF #newFrame AND #decode.frameDecoded THEN
+	        #diag.decodedFrames := #diag.decodedFrames + 1;
+	    END_IF;
+	END_REGION
+
+	REGION Toestandsmachine
+	    CASE #st OF
+	        10:  // ontvangen; tractor-ECU weg?
+	            IF "ECU_Elapsed"(since := #tLast, now := #now) > #lostTime THEN
+	                IF NOT #lost THEN
+	                    #diag.tractorLostCount := #diag.tractorLostCount + 1;
+	                    #lost := TRUE;
+	                END_IF;
+	            ELSE
+	                #lost := FALSE;
+	            END_IF;
+	    END_CASE;
+	    IF #st < 900 THEN
+	        #tError := #now;   // zo meet restartDelay de tijd in de fouttoestand
+	    END_IF;
+	END_REGION
+
+	REGION Opdrachten aan de tractor (klasse 3, vanaf 0.4)
+	    // De tractor voert ze enkel uit als hij klasse 3 is en de bestuurder dat toelaat; stoppen met sturen = de
+	    // tractor laat de controle na zijn time-out los.
+	    #cmdOn := #commandEnable AND #myAddress < 16#FE AND #st = 10;
+	    #anyHp := #cmd.rearHitch.enable OR #cmd.frontHitch.enable OR #cmd.rearPto.enable OR #cmd.frontPto.enable;
+	    #vMask := 0;
+	    FOR #i := 0 TO 15 DO
+	        IF #cmd.auxValve[#i].enable THEN
+	            #vMask := #vMask OR SHL(IN := WORD#1, N := INT_TO_USINT(#i));
+	        END_IF;
+	    END_FOR;
+	    IF NOT #cmdOn THEN
+	        #pendHp := FALSE;
+	        #pendValves := 0;
+	        #tCmd := #now - #cmdPeriod;   // bij het aanzetten meteen sturen
+	    ELSIF "ECU_Elapsed"(since := #tCmd, now := #now) >= #cmdPeriod THEN
+	        IF #pendHp OR #pendValves <> 0 THEN
+	            #diag.cmdLate := #diag.cmdLate + 1;   // vorige periode niet alles weg: cyclus te traag
+	        END_IF;
+	        #pendHp := #anyHp;
+	        #pendValves := #vMask;
+	        #tCmd := #now;
+	    END_IF;
+	    #commanding := #cmdOn AND (#anyHp OR #vMask <> 0);
+	    #pid := SHL(IN := BYTE_TO_DWORD(#cmdPriority AND 16#07), N := 26) OR BYTE_TO_DWORD(#myAddress);
+
+	    CASE #txState OF
+	        0:
+	            IF #pendHp AND #cmdOn THEN
+	                // ---- PGN 65090 Hitch and PTO Commands: byte 0 voorhef, 1 achterhef (0,4 %/bit),
+	                //      2-3 toerental voorste aftakas, 4-5 achterste (0,125 rpm/bit), 6 in/uit, 7 540/1000 en economy
+	                #txId := #pid OR 16#00FE4200;
+	                FOR #i := 0 TO 7 DO
+	                    #txData[#i] := 16#FF;
+	                END_FOR;
+	                IF #cmd.frontHitch.enable THEN
+	                    #raw := REAL_TO_DINT(#cmd.frontHitch.position_pct / 0.4);
+	                    #txData[0] := DINT_TO_BYTE(MAX(IN1 := DINT#0, IN2 := MIN(IN1 := #raw, IN2 := DINT#250)));
+	                END_IF;
+	                IF #cmd.rearHitch.enable THEN
+	                    #raw := REAL_TO_DINT(#cmd.rearHitch.position_pct / 0.4);
+	                    #txData[1] := DINT_TO_BYTE(MAX(IN1 := DINT#0, IN2 := MIN(IN1 := #raw, IN2 := DINT#250)));
+	                END_IF;
+	                IF #cmd.frontPto.enable AND #cmd.frontPto.speedOk THEN
+	                    #raw := MAX(IN1 := DINT#0, IN2 := MIN(IN1 := REAL_TO_DINT(#cmd.frontPto.speed_rpm / 0.125), IN2 := DINT#64255));
+	                    #w := DINT_TO_WORD(#raw);
+	                    #txData[2] := WORD_TO_BYTE(#w);
+	                    #txData[3] := WORD_TO_BYTE(SHR(IN := #w, N := 8));
+	                END_IF;
+	                IF #cmd.rearPto.enable AND #cmd.rearPto.speedOk THEN
+	                    #raw := MAX(IN1 := DINT#0, IN2 := MIN(IN1 := REAL_TO_DINT(#cmd.rearPto.speed_rpm / 0.125), IN2 := DINT#64255));
+	                    #w := DINT_TO_WORD(#raw);
+	                    #txData[4] := WORD_TO_BYTE(#w);
+	                    #txData[5] := WORD_TO_BYTE(SHR(IN := #w, N := 8));
+	                END_IF;
+	                #txData[6] := 16#0F;
+	                #txData[7] := 16#00;
+	                IF #cmd.frontPto.enable THEN
+	                    #txData[6] := #txData[6] OR SHL(IN := USINT_TO_BYTE(#cmd.frontPto.engage) AND 16#03, N := 6);
+	                    #txData[7] := #txData[7] OR SHL(IN := USINT_TO_BYTE(#cmd.frontPto.mode1000) AND 16#03, N := 6)
+	                                  OR SHL(IN := USINT_TO_BYTE(#cmd.frontPto.economy) AND 16#03, N := 2);
+	                ELSE
+	                    #txData[6] := #txData[6] OR 16#C0;
+	                    #txData[7] := #txData[7] OR 16#CC;
+	                END_IF;
+	                IF #cmd.rearPto.enable THEN
+	                    #txData[6] := #txData[6] OR SHL(IN := USINT_TO_BYTE(#cmd.rearPto.engage) AND 16#03, N := 4);
+	                    #txData[7] := #txData[7] OR SHL(IN := USINT_TO_BYTE(#cmd.rearPto.mode1000) AND 16#03, N := 4)
+	                                  OR (USINT_TO_BYTE(#cmd.rearPto.economy) AND 16#03);
+	                ELSE
+	                    #txData[6] := #txData[6] OR 16#30;
+	                    #txData[7] := #txData[7] OR 16#33;
+	                END_IF;
+	                #pendHp := FALSE;
+	                #txExec := TRUE;
+	                #tTx := #now;
+	                #txState := 1;
+	            ELSIF #pendValves <> 0 AND #cmdOn THEN
+	                // ---- PGN 65072 + n Auxiliary Valve n Command: byte 0 debiet (0,4 %/bit),
+	                //      byte 2 bits 1-4 toestand, bits 7-8 fail-safe
+	                #k := -1;
+	                FOR #i := 0 TO 15 DO
+	                    IF #k < 0 AND (#pendValves AND SHL(IN := WORD#1, N := INT_TO_USINT(#i))) <> 0 THEN
+	                        #k := #i;
+	                    END_IF;
+	                END_FOR;
+	                #pendValves := #pendValves AND NOT SHL(IN := WORD#1, N := INT_TO_USINT(#k));
+	                #txId := #pid OR 16#00FE3000 OR SHL(IN := INT_TO_DWORD(#k), N := 8);
+	                FOR #i := 0 TO 7 DO
+	                    #txData[#i] := 16#FF;
+	                END_FOR;
+	                #raw := REAL_TO_DINT(#cmd.auxValve[#k].flow_pct / 0.4);
+	                #txData[0] := DINT_TO_BYTE(MAX(IN1 := DINT#0, IN2 := MIN(IN1 := #raw, IN2 := DINT#250)));
+	                #txData[2] := (USINT_TO_BYTE(#cmd.auxValve[#k].state) AND 16#0F) OR 16#30
+	                              OR SHL(IN := USINT_TO_BYTE(#cmd.auxValve[#k].failSafe) AND 16#03, N := 6);
+	                #txExec := TRUE;
+	                #tTx := #now;
+	                #txState := 1;
+	            END_IF;
+	        1:
+	            IF #snd.done OR #snd.error THEN
+	                IF #snd.error THEN
+	                    #diag.cmdSendErrors := #diag.cmdSendErrors + 1;
+	                    #diag.cmdSendStatus := #snd.status;
+	                ELSE
+	                    #diag.cmdFrames := #diag.cmdFrames + 1;
+	                END_IF;
+	                #txExec := FALSE;
+	                #txState := 2;
+	            ELSIF "ECU_Elapsed"(since := #tTx, now := #now) > T#1S THEN
+	                #diag.cmdSendErrors := #diag.cmdSendErrors + 1;
+	                #txExec := FALSE;
+	                #txState := 2;
+	            END_IF;
+	        2:
+	            #txState := 0;
+	    END_CASE;
+
+	    #snd(execute := #txExec,
+	         messageIdFormat := TRUE,
+	         messageId := #txId,
+	         rtrFrame := FALSE,
+	         canModulStatusByte := #canStatus,
+	         deviceType := FALSE,
+	         inputArea := #txProxyIn,
+	         outputArea := #txProxyOut,
+	         messageData := #txData);
+	END_REGION
+
+	REGION Uitgangen
+	    #receiving := #st = 10 AND NOT #lost AND "ECU_Elapsed"(since := #tLast, now := #now) <= #lostTime;
+	    #error := #st >= 900;
+	    #state := #st;
+	    #tecuUsed := #tecuUse;
+	    #diag.tecuUsed := #tecuUse;
+	    CASE #st OF
+	        0:
+	            IF #enable THEN
+	                #diag.stateText := 'wacht op tecuAddress (ISO_Network)';
+	            ELSE
+	                #diag.stateText := 'uit';
+	            END_IF;
+	        1, 2: #diag.stateText := 'filter instellen';
+	        10:
+	            IF #receiving THEN
+	                #diag.stateText := 'ontvangen';
+	            ELSE
+	                #diag.stateText := 'wacht op de tractor-ECU';
+	            END_IF;
+	        900: #diag.stateText := 'fout: filter (zie filterStatus)';
+	        ELSE
+	            #diag.stateText := '';
+	    END_CASE;
+	END_REGION
+END_FUNCTION_BLOCK

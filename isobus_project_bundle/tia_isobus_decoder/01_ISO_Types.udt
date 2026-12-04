@@ -2,6 +2,8 @@
 //  ISOBUS / J1939 tractorberichten – PLC-datatypes
 //  Importeren in TIA Portal: Externe bronnen > Bron toevoegen > dit bestand
 //  > rechtsklik > "Blokken genereren uit bron". Dit bestand VOOR het .scl-bestand.
+//  Versie 0.2 (2026-12-01), horen bij ISO_TractorDecode 0.2
+//  Versie 0.2 – 2026-12-01 – typeIsoLights; typeIsoTractor.lights (PGN 65089 Lighting Command).
 //  Versie 0.1 – 2026-11-18
 // =====================================================================
 
@@ -144,8 +146,49 @@ VERSION : 0.1
 
 END_TYPE
 
-TYPE "typeIsoTractor"
+TYPE "typeIsoLights"
 VERSION : 0.1
+   STRUCT
+      stat : "typeIsoMsgStat";   // PGN 65089 (0xFE41) Lighting Command; 2 bits per lamp, TRUE = 01 (aan)
+      highBeam : Bool;   // grootlicht
+      lowBeam : Bool;   // dimlicht
+      alternateHead : Bool;   // alternatieve koplampen
+      daytimeRunning : Bool;   // dagrijlichten
+      leftTurn : Bool;   // richtingaanwijzer links
+      rightTurn : Bool;   // richtingaanwijzer rechts
+      beacon : Bool;   // zwaailicht
+      frontFog : Bool;   // mistlampen voor
+      leftStop : Bool;   // remlicht links
+      rightStop : Bool;   // remlicht rechts
+      centerStop : Bool;   // derde remlicht
+      backUp : Bool;   // achteruitrijlicht
+      tractorMarker : Bool;   // contourlichten tractor
+      implementMarker : Bool;   // contourlichten werktuig
+      tractorClearance : Bool;   // breedtelichten tractor
+      implementClearance : Bool;   // breedtelichten werktuig
+      rearHighWork : Bool;   // werklampen achter hoog
+      rearLowWork : Bool;   // werklampen achter laag
+      undersideWork : Bool;   // werklampen onderkant
+      rearFog : Bool;   // mistlamp achter
+      frontHighWork : Bool;   // werklampen voor hoog
+      frontLowWork : Bool;   // werklampen voor laag
+      sideHighWork : Bool;   // werklampen zij hoog
+      sideLowWork : Bool;   // werklampen zij laag
+      implLeftForward : Bool;   // werktuig: links naar voor
+      implRightForward : Bool;   // werktuig: rechts naar voor
+      implOem1 : Bool;   // werktuig: OEM 1
+      implOem2 : Bool;   // werktuig: OEM 2
+      implRearWork : Bool;   // werktuig: werklamp achter
+      implLeftFacing : Bool;   // werktuig: naar links
+      implRightFacing : Bool;   // werktuig: naar rechts
+      dataRequest : Bool;   // de tractor vraagt Lighting Data (PGN 65088) van de werktuigen
+      raw : Array[0..7] of Byte;   // ruwe data (bitvolgorde nakijken: lamp aan/uit, kijken welke 2 bits wisselen)
+   END_STRUCT;
+
+END_TYPE
+
+TYPE "typeIsoTractor"
+VERSION : 0.2
    STRUCT
       engine : "typeIsoEngine";   // PGN 61444
       wheelSpeed : "typeIsoSpeed";   // PGN 65096
@@ -158,6 +201,7 @@ VERSION : 0.1
       auxValveFlow : Array[0..15] of "typeIsoAuxFlow";   // PGN 65040..65055
       vehiclePosition : "typeIsoPosition";   // PGN 65267
       vehicleDirSpeed : "typeIsoNavDir";   // PGN 65256
+      lights : "typeIsoLights";   // PGN 65089 Lighting Command (vanaf 0.2)
       diag : "typeIsoDiag";
    END_STRUCT;
 

@@ -1,7 +1,9 @@
 // =====================================================================
 //  ISOBUS / J1939 decoder voor standaard tractorberichten
 //  S7-1500 + ET 200SP CM CAN (transparante modus, 29-bit frames)
-//  Importeren NA 01_ISO_Types.udt. Versie 0.1 – 2026-11-18
+//  ISO_TractorDecode versie 0.2 (2026-12-01). Importeren NA 01_ISO_Types.udt (0.2).
+//  Versie 0.2 – 2026-12-01 – PGN 65089 Lighting Command in tractor.lights (trage timeout).
+//  Versie 0.1 – 2026-11-18
 //
 //  Bronnen schaling: ISO 11783-7 (isobus.net Data Dictionary) en SAE J1939-71.
 //  Velden gemarkeerd "NIET GEVERIFIEERD" eerst controleren met een bus-log.
@@ -255,12 +257,77 @@ BEGIN
 	#v.failSafeMode := "ISO_Bits"(value := #d[2], startBit := 7, len := 2);   // NIET GEVERIFIEERD
 END_FUNCTION
 
+FUNCTION "ISO_DecodeLights" : Void
+TITLE = 'PGN 65089 Lighting Command'
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.2
+//ISO_TractorDecode versie 0.2 (2026-12-01)
+   VAR_INPUT
+      d : Array[0..7] of Byte;
+   END_VAR
+   VAR_IN_OUT
+      l : "typeIsoLights";
+   END_VAR
+   VAR_TEMP
+      lb : Byte;
+      i : Int;
+   END_VAR
+
+BEGIN
+	// ISO_TractorDecode versie 0.2 (2026-12-01)
+	// 2 bits per lamp (bits 1-2 eerst): 00 uit, 01 aan, 11 n.b. NIET GEVERIFIEERD op de tractor
+	FOR #i := 0 TO 7 DO
+	    #l.raw[#i] := #d[#i];
+	END_FOR;
+	#lb := #d[0];
+	#l.highBeam := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.lowBeam := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.alternateHead := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.daytimeRunning := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[1];
+	#l.leftTurn := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.rightTurn := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.beacon := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.frontFog := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[2];
+	#l.leftStop := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.rightStop := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.centerStop := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.backUp := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[3];
+	#l.tractorMarker := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.implementMarker := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.tractorClearance := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.implementClearance := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[4];
+	#l.rearHighWork := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.rearLowWork := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.undersideWork := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.rearFog := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[5];
+	#l.frontHighWork := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.frontLowWork := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.sideHighWork := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.sideLowWork := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[6];
+	#l.implLeftForward := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.implRightForward := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.implOem1 := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.implOem2 := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+	#lb := #d[7];
+	#l.implRearWork := "ISO_Bits"(value := #lb, startBit := 1, len := 2) = 1;
+	#l.implLeftFacing := "ISO_Bits"(value := #lb, startBit := 3, len := 2) = 1;
+	#l.implRightFacing := "ISO_Bits"(value := #lb, startBit := 5, len := 2) = 1;
+	#l.dataRequest := "ISO_Bits"(value := #lb, startBit := 7, len := 2) = 1;
+END_FUNCTION
+
 FUNCTION_BLOCK "ISO_TractorDecode"
 TITLE = 'ISOBUS/J1939 standaard tractorberichten decoderen'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.1
+VERSION : 0.2
+//ISO_TractorDecode versie 0.2 (2026-12-01)
 //Roep elke PLC-cyclus aan. Staat er een ontvangen frame klaar, zet dan newFrame := TRUE
 //en geef ID, lengte en data mee. Meerdere frames per cyclus: FB meerdere keren aanroepen.
    VAR_INPUT
@@ -271,7 +338,7 @@ VERSION : 0.1
       frameData : Array[0..7] of Byte;
       filterSa : Byte := 16#FF;   // 16#FF = alle bronadressen, anders alleen dit adres (bv. 16#F0 = TECU)
       timeoutFast : Time := T#500MS;   // berichten van 100 ms
-      timeoutSlow : Time := T#3S;   // navigatieberichten
+      timeoutSlow : Time := T#3S;   // navigatieberichten en verlichting
    END_VAR
 
    VAR_OUTPUT
@@ -297,6 +364,7 @@ VERSION : 0.1
 
 
 BEGIN
+	// ISO_TractorDecode versie 0.2 (2026-12-01)
 	REGION Tijd
 	    #now := TIME_TCK();
 	    #frameDecoded := FALSE;
@@ -394,6 +462,10 @@ BEGIN
 	                #tractor.vehicleDirSpeed.pitch_deg := "ISO_Scale16"(raw := "ISO_U16"(lo := #d[4], hi := #d[5]), factor := 0.0078125, offset := -200.0, ok => #tractor.vehicleDirSpeed.pitchOk);
 	                #tractor.vehicleDirSpeed.altitude_m := "ISO_Scale16"(raw := "ISO_U16"(lo := #d[6], hi := #d[7]), factor := 0.125, offset := -2500.0, ok => #tractor.vehicleDirSpeed.altitudeOk);
 
+	            65089:  // 0xFE41 Lighting Command (vanaf 0.2)
+	                "ISO_StatRx"(now := #now, sa := #sa, stat := #tractor.lights.stat);
+	                "ISO_DecodeLights"(d := #d, l := #tractor.lights);
+
 	            ELSE
 	                #frameDecoded := FALSE;
 	        END_CASE;
@@ -421,5 +493,6 @@ BEGIN
 	    END_FOR;
 	    "ISO_StatAge"(now := #now, timeout := #timeoutSlow, stat := #tractor.vehiclePosition.stat);
 	    "ISO_StatAge"(now := #now, timeout := #timeoutSlow, stat := #tractor.vehicleDirSpeed.stat);
+	    "ISO_StatAge"(now := #now, timeout := #timeoutSlow, stat := #tractor.lights.stat);   // ca. 1×/s
 	END_REGION
 END_FUNCTION_BLOCK

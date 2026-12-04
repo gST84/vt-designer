@@ -15,6 +15,8 @@ try {
   const objects = [
     ...codesysBlockObjects({
       lcan: read(B + 'codesys/LCan_CL2.st'),
+      netUdt: read(B + 'iso_network/01_NET_Types.udt'),
+      netScl: read(B + 'iso_network/02_ISO_Network.scl'),
       vtUdt: read(B + 'vt_client/01_VTC_Types.udt'),
       vtScl: read(B + 'vt_client/02_VT_Client.scl'),
       tcUdt: read(B + 'tc_client/01_TCC_Types.udt'),

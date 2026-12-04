@@ -30,6 +30,7 @@ Bestanden:
 | 65040–65055 | FE10–FE1F | Aux Valve 0–15 Estimated Flow | `auxValveFlow[0..15]` | traag |
 | 65267 | FEF3 | Vehicle Position | `vehiclePosition` | traag |
 | 65256 | FEE8 | Vehicle Direction/Speed | `vehicleDirSpeed` | traag |
+| 65089 | FE41 | Lighting Command (vanaf 0.2; welke lampen aan moeten, ook met motor uit) | `lights` | traag |
 
 Elk bericht heeft een `stat` met `valid` (ontvangen binnen de timeout), `sourceAddress` en `rxCount`.
 Elke waarde heeft een `…Ok`-bit: FALSE als de tractor "fout" of "niet beschikbaar" stuurt (ruw ≥ 0xFB / 0xFB00).
@@ -105,3 +106,10 @@ dan werkt de timeoutbewaking niet.
 - **PTO byte 6** (`speedLimitStatus` vanaf bit 2): controleren met een log waarin de aftakas draait.
 - **Navigatie** (65267/65256) volgt SAE J1939-71 en is niet gecontroleerd tegen de ISOBUS-dictionary; jouw GNSS-ontvanger
   stuurt NMEA 2000-berichten (129029 enz.), die deze FB niet decodeert.
+
+## Verlichting (vanaf 0.2)
+
+`tractor.lights` volgt het Lighting Command (PGN 65089) van de tractor: één Bool per lamp, TRUE als de tractor de lamp
+aan zet (2 bits = 01). `lights.raw` bevat de ruwe bytes. De bitvolgorde komt uit ISO 11783-7 en is **nog niet
+op de tractor nagekeken**: zet één lamp aan en uit en kijk welke 2 bits in `raw` wisselen. De tabel staat in
+`../ecu_client/README.md`.

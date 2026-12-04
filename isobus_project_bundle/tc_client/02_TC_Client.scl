@@ -1,4 +1,5 @@
 // =====================================================================
+//  TC_Client versie 0.16 (2026-12-01)
 //  TC_Client: S7-1500 + ET 200SP CM CAN als task controller-client (ISO 11783-10).
 //  Meldt het werktuig aan bij de task controller (TC) van de terminal, stuurt de
 //  werktuigbeschrijving (DDOP uit de VT Designer, TC_Pool) met het aantal secties
@@ -7,10 +8,44 @@
 //      diepte of hoogte (TC-GEO), meetopdrachten (tijd, verandering);
 //    - naar de TC: werkelijke waarden op vraag en volgens de meetopdrachten.
 //  Werkt naast VT_Client met hetzelfde adres en dezelfde NAME; VT_Client claimt
-//  het adres. Zonder VT_Client (ownClaim = TRUE) claimt TC_Client het zelf.
+//  het adres (vanaf 0.10 claimt ISO_Network het).
 //  Eigen receive proxy en eigen transmit proxy.
 //
 //  Vereist: Siemens-bibliotheek LCan en 01_TCC_Types.udt.
+//  Versie 0.16 – 2026-12-01 – filter vanzelf opnieuw zetten tijdens het ontvangen: komen er foreignLimit (10) vreemde
+//  frames binnen 5 s, dan zet het blok zijn runtime-filter opnieuw (diag.filterResets). Volgens de handleiding van de
+//  CM CAN (p. 67) vervangt het runtime-filter alle filters van de proxy; na een herstart van de module geldt weer de
+//  HW-regel (mask 00000000 = alles door). UDT 0.6.
+//  Versie 0.15 – 2026-12-01 – de grens van 5 filters lag aan de rijen in de HW-config van de proxy: met één rij
+//  (mask 1FFFFFFF, verificatie 1FFFFFFF) werken alle runtime-filters. maxFilters standaard terug 16.
+//  Versie 0.14 – 2026-12-01 – Anedo: TC Status 1CCBFFF7 (prioriteit 7) viel buiten de 5 filters → hing in toestand 5.
+//  Ingang tcPriority (van ISO_Network 0.10): regel 0 en 1 met die prioriteit; verandert ze, dan opnieuw aanmelden.
+//  Versie 0.13 – 2026-12-01 – na de overdracht kwam niets meer aan ons (lastTcMsg 16#51): ook procesdata van de TC aan
+//  iedereen (niet de status, byte 0 = FE) verwerken; filterregel 0 laat die al door.
+//  Versie 0.12 – 2026-12-01 – 907 na de overdracht: het antwoord van de TC kwam niet binnen. Regel 4 is nu procesdata
+//  aan ons met prioriteit 6 (18CB..), ETP.CM schuift naar regel 5. Diag: tcMsgCount, lastTcMsg, lastTcPrio.
+//  Wachttijd op het antwoord op de overdracht 10 s → 30 s.
+//  Versie 0.11 – 2026-12-01 – veldtest Fendt: met 14 filterregels kwam enkel regel 0 (status) binnen, het
+//  versieantwoord (regel 4) niet; met maxFilters 5 wel (tcVersion 3). Nu de 5 nodige regels eerst
+//  (status, procesdata, TP.CM, NACK, ETP.CM aan ons) en maxFilters standaard 5.
+//  Versie 0.10 – 2026-12-01 – ISO_Network claimt het adres (claimAddress): ownClaim, de eigen claim, Cannot Claim
+//  (909) en het beantwoorden van verzoeken zijn weg. enable := ISO_Network.addressReady AND tcFound.
+//  Versie 0.9 – 2026-12-01 – compileerfout: hulpvariabele #en heet nu #active (EN is gereserveerd in TIA).
+//  Versie 0.8 – 2026-12-01 – opgekuist: de TC wordt niet meer zelf gezocht (dat doet ISO_Network); tcAddress = 16#FF
+//  betekent wachten. Nooit meer alles ontvangen (ignoreRcvFilterSetting altijd FALSE).
+//  Weg: toestanden 3, 4, 8, diag.tcDiscovered, devicesSeen, tcResearches.
+//  Versie 0.7 – 2026-12-01 – filter zetten zoals CAN_IdSpy (daar werkt het): niet meer sorteren, eerst 500 ms
+//  zonder ontvangen, dan het filter, en meteen ontvangen zodra het gezet is; filterStatus ook bij done;
+//  testingang maxFilters (bv. 4 = enkel de statusberichten van de TC).
+//  Versie 0.6 – 2026-12-01 – filter: statusbericht van de TC ook met prioriteit 3 en 5 (0CCBFFxx, 14CBFFxx);
+//  enkel 6 en 7 liet op de Fendt niets door (rxFrames 0, wacht op de TC). Met ownClaim vervallen de NACK aan
+//  iedereen en de Request van 0xFE (max. 16 filters).
+//  Versie 0.5 – 2026-11-30 – verbeteringen van VT_Client 0.9-0.16 (veldtest Fendt): diag-tellers (tcStatusCount,
+//  ctsCount, foreignFrames, tcLostCount, tpAbortsSent, restarts, lastError, tcResearches, tcAddressChanges), na een
+//  fout (9xx) vanzelf opnieuw aanmelden na restartDelay, TC zoeken tot 5 s (klaar zodra een TC gezien is) en opnieuw
+//  zoeken als het statusbericht wegblijft, nieuw tcAddress van buiten (bv. ISO_Network) → opnieuw aanmelden,
+//  ontvangen 500 ms uit tussen zoeken en filter zetten, TP/ETP Abort als de TC wegvalt tijdens een overdracht,
+//  hoogstens 48 TP-pakketten in de wachtrij (plaats voor het statusbericht), versie bovenaan en in elk blok.
 //  Versie 0.4 – 2026-11-26 – overdracht van de beschrijving: End of Message Ack (TP en ETP) enkel na alle
 //  pakketten en met de juiste lengte, CTS buiten het bericht genegeerd, ontvangstbuffer leeg bij het
 //  starten en vóór de overdracht, zend-time-out van 1 s.
@@ -23,10 +58,10 @@
 // =====================================================================
 
 FUNCTION "TCC_Elapsed" : Time
-TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.4'
+TITLE = 'Verstreken tijd sinds een TIME_TCK-tijdstip - tc_client 0.16'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
    VAR_INPUT
       since : Time;
       now : Time;
@@ -36,6 +71,7 @@ VERSION : 0.4
    END_VAR
 
 BEGIN
+	// tc_client versie 0.16 (2026-12-01)
 	#t := #now - #since;
 	IF #t < T#0MS THEN   // TIME_TCK is teruggesprongen naar 0
 	    #t := #t + T#24D_20H_31M_23S_647MS;
@@ -44,10 +80,10 @@ BEGIN
 END_FUNCTION
 
 FUNCTION "TCC_Push" : Bool
-TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.4'
+TITLE = 'Frame in de zendwachtrij zetten (FALSE = wachtrij vol) - tc_client 0.16'
 { S7_Optimized_Access := 'TRUE' }
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
    VAR_INPUT
       id : DWord;
       data : Array[0..7] of Byte;
@@ -60,6 +96,7 @@ VERSION : 0.4
    END_VAR
 
 BEGIN
+	// tc_client versie 0.16 (2026-12-01)
 	IF #q.count >= 64 THEN
 	    #TCC_Push := FALSE;
 	ELSE
@@ -72,23 +109,23 @@ BEGIN
 END_FUNCTION
 
 FUNCTION_BLOCK "TC_Client"
-TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.4'
+TITLE = 'ISOBUS task controller-client (ISO 11783-10) - versie 0.16'
 { S7_Optimized_Access := 'TRUE' }
 AUTHOR : 'Claude'
 FAMILY : ISOBUS
-VERSION : 0.4
-//tc_client versie 0.4 (2026-11-26)
+VERSION : 0.16
+//tc_client versie 0.16 (2026-12-01)
 //Elke cyclus aanroepen, gevolgd door "TC_IoMap"(). Met VT_Client: enable aanzetten zodra VT_Client
-//het adres geclaimd heeft (VT_Client.running). Zonder VT_Client: ownClaim = TRUE, enable vrij.
+//ISO_Network het adres geclaimd heeft (addressReady) en de TC kent (tcFound).
 //Na een wijziging van TC_Io.par: enable uit en weer aan.
    VAR_INPUT
       enable : Bool;   // TRUE = verbinden met de TC, positieve flank = (her)start
       myAddress : Byte := 16#90;   // ons bronadres (zelfde als VT_Client)
-      tcAddress : Byte := 16#FF;   // adres van de task controller; 16#FF = zelf zoeken (functie 130, anders 16#F7)
-      ownClaim : Bool := FALSE;   // TRUE = zonder VT_Client: zelf het adres claimen en Request for Address Claimed beantwoorden
+      tcPriority : Byte := 3;   // prioriteit van de TC ("ISO_Network_DB".tcPriority; Fendt 3, Anedo 7) - vanaf 0.14
+      tcAddress : Byte := 16#FF;   // adres van de task controller ("ISO_Network_DB".tcAddress); 16#FF = wachten tot het gekend is
       canStatus : Byte;   // statusbyte van de CM CAN
       hwIdCmCan : HW_IO;   // hardware-ID van de CM CAN (systeemconstante)
-      rxProxyIndex : Byte := 4;   // nummer van de receive proxy voor TC-verkeer (niet die van VT_Client)
+      rxProxyIndex : Byte := 4;   // index van de receive proxy voor TC-verkeer (niet die van VT_Client); de proxytabel van TIA toont hem in hex: "11 hex" = 16#11
       startupDelay : Time := T#6S;   // wachttijd na de start (ISO 11783-10)
       info : "typeTcPoolInfo";   // "TC_Pool".info
       sectionCount : USInt;   // "TC_Io".par.sectionCount (0 = maximum)
@@ -98,6 +135,9 @@ VERSION : 0.4
       nameFunction : Byte := 129;
       nameFunctionInstance : Byte := 0;
       nameDeviceClass : Byte := 0;
+      restartDelay : Time := T#5S;   // na een fout (9xx) zo lang wachten en dan opnieuw aanmelden; T#0S = blijven staan
+      foreignLimit : UInt := 10;   // vanaf 0.16: zoveel vreemde frames binnen 5 s → filter opnieuw zetten; 0 = uit
+      maxFilters : USInt := 16;   // hoogstens zoveel ontvangstfilters (vanaf 0.15 weer 16: proxy met één rij 1FFFFFFF/1FFFFFFF, zie README)
    END_VAR
 
    VAR_OUTPUT
@@ -131,8 +171,11 @@ VERSION : 0.4
       rcv : "LCan_RcvTransparentMessage";
       snd : "LCan_SendTransparentMessage";
       filters : Array[0..15] of "LCan_typeTransparentFilter";
-      fTmp : "LCan_typeTransparentFilter";
       filterExec : Bool;
+      refilter : Bool;   // vanaf 0.16: filter opnieuw zetten tijdens het ontvangen
+      tRefilter : Time;
+      tForeignWin : Time;
+      foreignWin : UInt;   // vreemde frames in het lopende venster van 5 s
       nFilters : USInt;
       rxData : Array[0..7] of Byte;
       rxAck : Bool;
@@ -180,28 +223,11 @@ VERSION : 0.4
       rxClear : Bool;   // één aanroep TRUE: ontvangstbuffer van de proxy leegmaken
       staleAcks : UDInt;   // End of Message Ack genegeerd (oud of niet voor dit bericht)
       sendTimeouts : UDInt;   // frame na 1 s zonder done/error opgegeven
-      // zoeken naar de TC
-      tcUse : Byte;   // gebruikt TC-adres (tcAddress of gevonden)
-      claimSa : Array[0..15] of Byte;
-      claimFn : Array[0..15] of Byte;
-      claimInst : Array[0..15] of Byte;
-      nClaims : Int;
-      statusSa : Byte;   // bron van een TC-statusbericht tijdens het zoeken
-      tries : Int;
-      rcvAll : Bool;
+      tcUse : Byte;   // gebruikt TC-adres (tcAddress bij de start)
+      prioUse : Byte := 3;   // gebruikte prioriteit (tcPriority bij de start)
+      prioId : DWord;   // prioriteit als bits 26..28 van de identifier
       rcvOn : Bool;
-      // eigen adresclaim (ownClaim, ISO 11783-5)
-      claimed : Bool;   // ons adres is geclaimd
-      claimReq : Bool;   // Request for Address Claimed ontvangen: Address Claimed opnieuw sturen
-      lostAddress : Bool;   // een toestel met voorrang claimt ons adres
-      nackReq : Bool;   // ander verzoek aan ons: NACK sturen
-      nackSa : Byte;
-      nackPgn : Array[0..2] of Byte;
-      rqCount : UDInt;   // ontvangen verzoeken (Request, PGN 0xEA00)
-      rqLastSa : Byte;   // bron van het laatste verzoek
-      claimsSent : UDInt;   // Address Claimed op verzoek gestuurd
-      nacksSent : UDInt;   // NACK op een verzoek gestuurd
-      lostToName : Array[0..7] of Byte;   // NAME van het toestel dat ons adres won
+      tError : Time;   // laatste cyclus zonder fout (voor restartDelay)
    END_VAR
 
    VAR_TEMP
@@ -240,10 +266,14 @@ VERSION : 0.4
       cs : DInt;
       c1 : Int;
       c2 : Int;
+      autoRestart : Bool;
+      active : Bool;   // enable en een gekend tcAddress
+      addrChange : Bool;
    END_VAR
 
 
 BEGIN
+	// tc_client versie 0.16 (2026-12-01)
 	REGION Voorbereiding
 	    #now := TIME_TCK();
 	    #idPd := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
@@ -253,8 +283,28 @@ BEGIN
 	    #idEtpDt := 16#1CC70000 OR SHL(IN := BYTE_TO_DWORD(#tcUse), N := 8) OR BYTE_TO_DWORD(#myAddress);
 	    #haveMsg := FALSE;
 
-	    IF #enable AND NOT #edgeEnable THEN   // (her)start
+	    // na een fout (9xx): na restartDelay vanzelf opnieuw aanmelden (tError = laatste cyclus zonder fout)
+	    #active := #enable AND #tcAddress <> 16#FF;   // zonder TC-adres (ISO_Network nog niet klaar) niets doen
+	    #autoRestart := #active AND #edgeEnable AND #st >= 900 AND #restartDelay > T#0S
+	                    AND "TCC_Elapsed"(since := #tError, now := #now) >= #restartDelay;
+	    IF #autoRestart THEN
+	        #diag.restarts := #diag.restarts + 1;   // blijft staan
+	        #diag.lastError := #st;
+	    END_IF;
+	    // tcAddress van buiten (bv. ISO_Network) veranderd tijdens het werken: opnieuw aanmelden op het nieuwe adres
+	    #addrChange := #active AND #edgeEnable AND (#tcAddress <> #tcUse OR (#tcPriority AND 16#07) <> #prioUse) AND #st >= 5 AND #st < 900;
+	    IF #addrChange THEN
+	        #diag.tcAddressChanges := #diag.tcAddressChanges + 1;   // blijft staan
+	    END_IF;
+
+	    IF (#active AND NOT #edgeEnable) OR #autoRestart OR #addrChange THEN   // (her)start
 	        #diag.stateText := '';
+	        #diag.tcStatusCount := 0;
+	        #diag.ctsCount := 0;
+	        #diag.foreignFrames := 0;
+	        #diag.lastForeignId := 0;
+	        #diag.tcLostCount := 0;
+	        #diag.tpAbortsSent := 0;
 	        #diag.tcSeen := FALSE;
 	        #diag.labelMatch := FALSE;
 	        #diag.transferError := 0;
@@ -266,8 +316,6 @@ BEGIN
 	        #diag.valuesSent := 0;
 	        #diag.unknownPd := 0;
 	        #diag.nacks := 0;
-	        #diag.tcDiscovered := FALSE;
-	        #diag.devicesSeen := 0;
 	        #diag.rxFrames := 0;
 	        #diag.txFrames := 0;
 	        // NAME zoals VT_Client (ISO 11783-5)
@@ -280,23 +328,9 @@ BEGIN
 	        #isoName[5] := #nameFunction;
 	        #isoName[6] := SHL(IN := #nameDeviceClass AND 16#7F, N := 1);
 	        #isoName[7] := 16#20;
-	        #nClaims := 0;
-	        #statusSa := 16#FF;
-	        #tries := 0;
-	        #claimed := FALSE;
-	        #claimReq := FALSE;
-	        #lostAddress := FALSE;
-	        #nackReq := FALSE;
-	        IF #tcAddress = 16#FF THEN   // zelf zoeken
-	            #tcUse := 16#FF;
-	            #st := 3;
-	        ELSE
-	            #tcUse := #tcAddress;
-	            #st := 1;
-	        END_IF;
-	        IF #ownClaim THEN   // zonder VT_Client: eerst zelf ons adres claimen
-	            #st := 6;
-	        END_IF;
+	        #tcUse := #tcAddress;
+	        #prioUse := #tcPriority AND 16#07;
+	        #st := 1;
 	        #q.head := 0;
 	        #q.count := 0;
 	        #tpState := 0;
@@ -305,80 +339,93 @@ BEGIN
 	        #statusOn := FALSE;
 	        #sendDefaults := FALSE;
 	        #ctrl.connected := FALSE;
-	    ELSIF NOT #enable THEN
+	    ELSIF NOT #active THEN
 	        #st := 0;
-	        #claimed := FALSE;
 	        #q.count := 0;
 	        #tpState := 0;
 	        #statusOn := FALSE;
 	        #ctrl.connected := FALSE;
 	    END_IF;
-	    #edgeEnable := #enable;
+	    #edgeEnable := #active;
 	END_REGION
 
 	REGION Ontvangstfilter (eigen receive proxy voor TC-verkeer)
 	    IF #st = 1 THEN
+	        #refilter := FALSE;
 	        FOR #i := 0 TO 15 DO
 	            #filters[#i].ignoreFilter := TRUE;
 	            #filters[#i].messageFilter := 1;   // alleen dataframes
 	            #filters[#i].messageIdFormat := 2;   // alleen 29-bit
 	            #filters[#i].messageId := 16#0;
 	        END_FOR;
-	        // statusbericht van de TC aan iedereen (prioriteit 7 en 6)
-	        #filters[0].messageId := 16#1CCBFF00 OR BYTE_TO_DWORD(#tcUse);
-	        #filters[1].messageId := 16#18CBFF00 OR BYTE_TO_DWORD(#tcUse);
-	        // procesdata van de TC aan ons (prioriteit 3, 5, 6 en 7)
-	        #filters[2].messageId := 16#0CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[3].messageId := 16#14CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[4].messageId := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[5].messageId := 16#1CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        // TP.CM en ETP.CM van de TC aan ons (CTS, EoMA, abort)
-	        #filters[6].messageId := 16#1CEC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[7].messageId := 16#18EC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[8].messageId := 16#1CC80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #filters[9].messageId := 16#18C80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        // Acknowledgement (NACK) van de TC
+	        // vanaf 0.11: het nodige eerst. Op de CM CAN van de Fendt kwam met 14 regels enkel regel 0 binnen,
+	        // met 5 regels alles. Oorzaak: andere rijen in de HW-config van de proxy; met één rij 1FFFFFFF/1FFFFFFF
+	        // werken alle 16 (vanaf 0.15 maxFilters standaard 16).
+	        #prioId := SHL(IN := BYTE_TO_DWORD(#prioUse), N := 26);   // vanaf 0.14: prioriteit van ISO_Network
+	        #filters[0].messageId := #prioId OR 16#00CBFF00 OR BYTE_TO_DWORD(#tcUse);   // status van de TC (Fendt 3, Anedo 7)
+	        #filters[1].messageId := #prioId OR 16#00CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons
+	        #filters[2].messageId := 16#1CEC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // TP.CM aan ons (CTS, EoMA, abort)
+	        #filters[3].messageId := 16#18E80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // NACK aan ons
+	        #filters[4].messageId := 16#18CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // procesdata van de TC aan ons, prioriteit 6 (vanaf 0.12)
+	        #filters[5].messageId := 16#1CC80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);   // ETP.CM aan ons (enkel voor een beschrijving > 1785 bytes)
+	        // andere prioriteiten (andere terminals): enkel met maxFilters > 5
+	        #filters[6].messageId := 16#14CBFF00 OR BYTE_TO_DWORD(#tcUse);
+	        #filters[7].messageId := 16#18CBFF00 OR BYTE_TO_DWORD(#tcUse);
+	        #filters[8].messageId := 16#1CCBFF00 OR BYTE_TO_DWORD(#tcUse);
+	        #filters[9].messageId := 16#14CB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
 	        #filters[10].messageId := 16#18E8FF00 OR BYTE_TO_DWORD(#tcUse);
-	        #filters[11].messageId := 16#18E80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	        #n := 12;
-	        IF #ownClaim THEN
-	            // Request (PGN 0xEA00) van de TC aan iedereen en aan ons, en van een toestel zonder adres (0xFE)
-	            #filters[12].messageId := 16#18EAFF00 OR BYTE_TO_DWORD(#tcUse);
-	            #filters[13].messageId := 16#18EA0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
-	            #filters[14].messageId := 16#18EAFFFE;
-	            // Address Claimed van een ander toestel op ons adres
-	            #filters[15].messageId := 16#18EEFF00 OR BYTE_TO_DWORD(#myAddress);
-	            #n := 16;
+	        #filters[11].messageId := 16#1CCB0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
+	        #filters[12].messageId := 16#18EC0000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
+	        #filters[13].messageId := 16#18C80000 OR SHL(IN := BYTE_TO_DWORD(#myAddress), N := 8) OR BYTE_TO_DWORD(#tcUse);
+	        #n := 14;
+	        IF #maxFilters > 0 AND USINT_TO_DINT(#maxFilters) < #n THEN
+	            #n := USINT_TO_DINT(#maxFilters);
 	        END_IF;
-	        // oplopend sorteren
-	        FOR #i := 1 TO #n - 1 DO
-	            FOR #j := #i TO 1 BY -1 DO
-	                IF DWORD_TO_UDINT(#filters[#j - 1].messageId) > DWORD_TO_UDINT(#filters[#j].messageId) THEN
-	                    #fTmp := #filters[#j];
-	                    #filters[#j] := #filters[#j - 1];
-	                    #filters[#j - 1] := #fTmp;
-	                ELSE
-	                    EXIT;
-	                END_IF;
-	            END_FOR;
-	        END_FOR;
 	        FOR #i := 0 TO #n - 1 DO
 	            #filters[#i].ignoreFilter := FALSE;
 	        END_FOR;
 	        #nFilters := DINT_TO_USINT(#n);
-	        #filterExec := TRUE;
+	        #filterExec := FALSE;   // eerst 500 ms zonder ontvangen (toestand 2), dan het filter zetten
 	        #st := 2;
 	        #tState := #now;
 	    END_IF;
 
-	    #setFilter(execute := #filterExec,
+	    #setFilter(execute := #filterExec OR #refilter,
 	               proxyIndex := #rxProxyIndex,
 	               hwIoOfTransparentModul := #hwIdCmCan,
 	               cntOfFilter := #nFilters,
 	               filterData := #filters);
 
+	    // vanaf 0.16: filter opnieuw zetten als er vreemde frames binnenkomen. Het runtime-filter vervangt alle filters
+	    // van de proxy (handleiding CM CAN p. 67); gaat het verloren (bv. herstart van de module), dan geldt weer de
+	    // HW-regel van de proxy, en die laat met mask 00000000 alles door.
+	    IF #refilter THEN
+	        IF #setFilter.done OR #setFilter.error OR "TCC_Elapsed"(since := #tRefilter, now := #now) > T#5S THEN
+	            #diag.filterStatus := #setFilter.status;
+	            #refilter := FALSE;
+	        END_IF;
+	    ELSIF #st >= 5 AND #st < 900 AND NOT #filterExec AND #foreignLimit > 0 AND #foreignWin >= #foreignLimit
+	          AND "TCC_Elapsed"(since := #tRefilter, now := #now) >= T#5S THEN
+	        #refilter := TRUE;
+	        #tRefilter := #now;
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	        #diag.filterResets := #diag.filterResets + 1;
+	    END_IF;
+	    IF "TCC_Elapsed"(since := #tForeignWin, now := #now) >= T#5S THEN
+	        #foreignWin := 0;
+	        #tForeignWin := #now;
+	    END_IF;
+
 	    IF #st = 2 THEN
-	        IF #setFilter.done THEN
+	        // zoals CAN_IdSpy: ontvangen 500 ms uit, dan het filter zetten, en zodra het gezet is meteen ontvangen
+	        IF NOT #filterExec THEN
+	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#500MS THEN
+	                #filterExec := TRUE;
+	                #tState := #now;
+	            END_IF;
+	        ELSIF #setFilter.done THEN
+	            #diag.filterStatus := #setFilter.status;
 	            #filterExec := FALSE;
 	            #rxClear := TRUE;   // oude berichten uit de buffer
 	            #st := 5;
@@ -392,14 +439,12 @@ BEGIN
 	END_REGION
 
 	REGION Ontvangen (één frame per handshake)
-	    // tijdens het claimen en zoeken (toestand 6-7 en 3-4) alles ontvangen; in 1-2 uit, zodat de FB opnieuw
-	    // start met filters
-	    #rcvAll := #st = 3 OR #st = 4 OR #st = 6 OR #st = 7;
-	    #rcvOn := #st >= 5 OR #rcvAll;
+	    // enkel met het filter (vanaf toestand 5); in 1-2 uit, zodat de FB opnieuw start met het nieuwe filter
+	    #rcvOn := #st >= 5;
 	    #rcv(enable := #rcvOn,
 	         canModulStatusByte := #canStatus,
 	         deviceType := FALSE,
-	         ignoreRcvFilterSetting := #rcvAll,
+	         ignoreRcvFilterSetting := FALSE,   // TRUE: op de CM CAN kwam er dan niets binnen
 	         resetRcvMsgBuffer := #rxClear,
 	         ackMessage := #rxAck,
 	         inputArea := #rxProxyIn,
@@ -411,48 +456,47 @@ BEGIN
 	    #rxAck := #rcv.valid AND NOT #rxAck;
 
 	    IF #rxAck THEN
+	        // frame dat het filter had moeten tegenhouden?
+	        #found := FALSE;
+	        FOR #i := 0 TO USINT_TO_DINT(#nFilters) - 1 DO
+	            IF #filters[#i].messageId = #rcv.messageId THEN
+	                #found := TRUE;
+	            END_IF;
+	        END_FOR;
+	        IF NOT #found THEN
+	            #diag.foreignFrames := #diag.foreignFrames + 1;
+	            #foreignWin := #foreignWin + 1;
+	            #diag.lastForeignId := #rcv.messageId;
+	        END_IF;
 	        #diag.rxFrames := #diag.rxFrames + 1;
 	        #pf := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 16));
 	        #ps := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 8));
 	        #sa := DWORD_TO_BYTE(#rcv.messageId);
 
-	        // ---- zoeken: adresclaims en statusberichten van een TC bijhouden
-	        IF #rcvAll THEN
-	            IF #pf = 16#EE AND #ps = 16#FF AND #nClaims < 16 THEN
-	                #found := FALSE;
-	                FOR #i := 0 TO #nClaims - 1 DO
-	                    IF #claimSa[#i] = #sa THEN
-	                        #found := TRUE;
-	                    END_IF;
-	                END_FOR;
-	                IF NOT #found THEN
-	                    #claimSa[#nClaims] := #sa;
-	                    #claimFn[#nClaims] := #rxData[5];
-	                    #claimInst[#nClaims] := SHR(IN := #rxData[4], N := 3);
-	                    #nClaims := #nClaims + 1;
-	                END_IF;
-	            ELSIF #pf = 16#CB AND #ps = 16#FF AND #rxData[0] = 16#FE THEN
-	                #statusSa := #sa;
-	            END_IF;
-	        END_IF;
-
 	        IF #pf = 16#CB AND #sa = #tcUse THEN
 	            // ---- procesdata (PGN 0xCB00)
 	            IF #ps = 16#FF AND #rxData[0] = 16#FE THEN   // statusbericht van de TC
 	                #diag.tcSeen := TRUE;
+	                #diag.tcStatusCount := #diag.tcStatusCount + 1;
 	                #tTcStatus := #now;
 	                #tcStatusByte := #rxData[4];
 	                #ctrl.taskActive := (#rxData[4] AND 16#01) <> 0;
-	            ELSIF #ps = #myAddress THEN
+	            ELSIF #ps = #myAddress OR #ps = 16#FF THEN   // vanaf 0.13 ook aan iedereen (antwoord op de overdracht?)
 	                FOR #i := 0 TO 7 DO
 	                    #msg[#i] := #rxData[#i];
 	                END_FOR;
 	                #haveMsg := TRUE;
+	                #diag.tcMsgCount := #diag.tcMsgCount + 1;
+	                #diag.lastTcMsg := #rxData[0];
+	                #diag.lastTcPrio := DWORD_TO_BYTE(SHR(IN := #rcv.messageId, N := 26)) AND 16#07;
 	            END_IF;
 
 	        ELSIF #pf = 16#EC AND #ps = #myAddress AND #sa = #tcUse THEN
 	            // ---- TP.CM over onze beschrijving (PGN 0x00CB00)
 	            IF #rxData[5] = 16#00 AND #rxData[6] = 16#CB AND #rxData[7] = 16#00 THEN
+	                IF #rxData[0] = 16#11 THEN
+	                    #diag.ctsCount := #diag.ctsCount + 1;
+	                END_IF;
 	                IF #rxData[0] = 16#11 AND (#tpState = 2 OR #tpState = 3) THEN   // CTS
 	                    #n := BYTE_TO_DINT(#rxData[1]);
 	                    IF #n > 0 AND BYTE_TO_DINT(#rxData[2]) >= 1 AND BYTE_TO_DINT(#rxData[2]) <= #tpPackets THEN
@@ -482,6 +526,9 @@ BEGIN
 	        ELSIF #pf = 16#C8 AND #ps = #myAddress AND #sa = #tcUse THEN
 	            // ---- ETP.CM over onze beschrijving
 	            IF #rxData[5] = 16#00 AND #rxData[6] = 16#CB AND #rxData[7] = 16#00 THEN
+	                IF #rxData[0] = 16#15 THEN
+	                    #diag.ctsCount := #diag.ctsCount + 1;
+	                END_IF;
 	                IF #rxData[0] = 16#15 AND #tpState >= 12 AND #tpState <= 14 THEN   // CTS
 	                    #n := BYTE_TO_DINT(#rxData[1]);
 	                    #x := BYTE_TO_DINT(#rxData[2]) + BYTE_TO_DINT(#rxData[3]) * 256 + BYTE_TO_DINT(#rxData[4]) * 65536;
@@ -523,42 +570,6 @@ BEGIN
 	            END_IF;
 	        END_IF;
 
-	        // ---- eigen adresclaim (ownClaim): verzoeken en tegenclaims (ISO 11783-5 en -3)
-	        IF #ownClaim AND #st <> 0 THEN
-	            IF #pf = 16#EA AND (#ps = 16#FF OR (#ps = #myAddress AND #claimed)) THEN
-	                #rqCount := #rqCount + 1;
-	                #rqLastSa := #sa;
-	                IF #rxData[0] = 16#00 AND #rxData[1] = 16#EE AND #rxData[2] = 16#00 THEN
-	                    #claimReq := TRUE;   // Request for Address Claimed
-	                ELSIF #ps = #myAddress THEN   // iets anders aan ons gevraagd: niet ondersteund
-	                    #nackSa := #sa;
-	                    #nackPgn[0] := #rxData[0];
-	                    #nackPgn[1] := #rxData[1];
-	                    #nackPgn[2] := #rxData[2];
-	                    #nackReq := TRUE;
-	                END_IF;
-	            ELSIF #pf = 16#EE AND #ps = 16#FF AND #sa = #myAddress AND #claimed THEN
-	                // een ander toestel claimt ons adres: de laagste NAME wint (byte 7 weegt het zwaarst)
-	                #c1 := 0;
-	                FOR #i := 7 TO 0 BY -1 DO
-	                    IF #c1 = 0 THEN
-	                        IF BYTE_TO_USINT(#isoName[#i]) < BYTE_TO_USINT(#rxData[#i]) THEN
-	                            #c1 := -1;
-	                        ELSIF BYTE_TO_USINT(#isoName[#i]) > BYTE_TO_USINT(#rxData[#i]) THEN
-	                            #c1 := 1;
-	                        END_IF;
-	                    END_IF;
-	                END_FOR;
-	                IF #c1 < 0 THEN   // wij hebben voorrang: onze claim opnieuw sturen
-	                    #claimReq := TRUE;
-	                ELSIF #c1 > 0 THEN   // zij hebben voorrang: adres opgeven
-	                    #lostAddress := TRUE;
-	                    FOR #i := 0 TO 7 DO
-	                        #lostToName[#i] := #rxData[#i];
-	                    END_FOR;
-	                END_IF;
-	            END_IF;
-	        END_IF;
 	    END_IF;
 	END_REGION
 
@@ -699,68 +710,10 @@ BEGIN
 
 	REGION Toestandsmachine
 	    CASE #st OF
-	        3:  // TC zoeken: iedereen om zijn adresclaim vragen (Request, PGN 0xEE00)
-	            #d := #ff8;
-	            #d[0] := 16#00;
-	            #d[1] := 16#EE;
-	            #d[2] := 16#00;
-	            IF "TCC_Push"(id := 16#18EAFF00 OR BYTE_TO_DWORD(#myAddress), data := #d, q := #q) THEN
-	                #tries := #tries + 1;
-	                #tState := #now;
-	                #st := 4;
-	            END_IF;
-
-	        4:  // 1 s antwoorden verzamelen; TC = functie 130, instantie 0 heeft voorrang
-	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#1S THEN
-	                #k := -1;
-	                FOR #i := 0 TO #nClaims - 1 DO
-	                    IF #claimFn[#i] = 16#82 AND #claimInst[#i] = 16#00 AND #k < 0 THEN
-	                        #k := #i;
-	                    END_IF;
-	                END_FOR;
-	                FOR #i := 0 TO #nClaims - 1 DO
-	                    IF #claimFn[#i] = 16#82 AND #k < 0 THEN
-	                        #k := #i;
-	                    END_IF;
-	                END_FOR;
-	                IF #k >= 0 THEN
-	                    #tcUse := #claimSa[#k];
-	                ELSIF #statusSa <> 16#FF THEN
-	                    #tcUse := #statusSa;
-	                END_IF;
-	                #diag.devicesSeen := INT_TO_USINT(#nClaims);
-	                IF #tcUse <> 16#FF THEN
-	                    #diag.tcDiscovered := TRUE;
-	                    #st := 1;
-	                ELSIF #tries < 3 THEN
-	                    #st := 3;
-	                ELSE
-	                    #tcUse := 16#F7;   // niets gevonden: voorkeursadres van een TC
-	                    #st := 1;
-	                END_IF;
-	            END_IF;
-
 	        5:  // wachten op de opstarttijd en het statusbericht van de TC
 	            IF "TCC_Elapsed"(since := #tState, now := #now) >= #startupDelay AND #diag.tcSeen
 	                AND "TCC_Elapsed"(since := #tTcStatus, now := #now) < T#3S THEN
 	                #st := 10;
-	            END_IF;
-
-	        6:  // ownClaim: ons adres claimen (Address Claimed, PGN 0xEE00, aan iedereen)
-	            IF "TCC_Push"(id := 16#18EEFF00 OR BYTE_TO_DWORD(#myAddress), data := #isoName, q := #q) THEN
-	                #claimed := TRUE;
-	                #claimReq := FALSE;
-	                #tState := #now;
-	                #st := 7;
-	            END_IF;
-
-	        7:  // 250 ms wachten op een tegenclaim voor we verder zenden (adres 128-247)
-	            IF "TCC_Elapsed"(since := #tState, now := #now) >= T#250MS THEN
-	                IF #tcAddress = 16#FF THEN
-	                    #st := 3;
-	                ELSE
-	                    #st := 1;
-	                END_IF;
 	            END_IF;
 
 	        10:  // Working Set Master en eerste statusbericht
@@ -1030,7 +983,7 @@ BEGIN
 	                ELSE
 	                    #st := 906;
 	                END_IF;
-	            ELSIF "TCC_Elapsed"(since := #tState, now := #now) > T#10S THEN
+	            ELSIF "TCC_Elapsed"(since := #tState, now := #now) > T#30S THEN
 	                #st := 907;
 	            END_IF;
 
@@ -1064,12 +1017,32 @@ BEGIN
 
 	    // TC verdwenen? (geen statusbericht gedurende 6 s) → opnieuw aanmelden
 	    IF #st >= 10 AND #st < 900 AND "TCC_Elapsed"(since := #tTcStatus, now := #now) > T#6S THEN
+	        IF (#tpState >= 1 AND #tpState <= 3) OR (#tpState >= 11 AND #tpState <= 14) THEN   // lopende overdracht netjes afbreken (reden 3 = timeout)
+	            #d := #ff8;
+	            #d[0] := 16#FF;
+	            #d[1] := 16#03;
+	            #d[5] := 16#00;
+	            #d[6] := 16#CB;
+	            #d[7] := 16#00;
+	            IF #tpState <= 3 THEN
+	                #ok := "TCC_Push"(id := #idTpCm, data := #d, q := #q);
+	            ELSE
+	                #ok := "TCC_Push"(id := #idEtpCm, data := #d, q := #q);
+	            END_IF;
+	            IF #ok THEN
+	                #diag.tpAbortsSent := #diag.tpAbortsSent + 1;
+	            END_IF;
+	        END_IF;
+	        #diag.tcLostCount := #diag.tcLostCount + 1;
 	        #diag.tcSeen := FALSE;
 	        #tpState := 0;
 	        #statusOn := FALSE;
 	        #ctrl.connected := FALSE;
 	        #st := 5;
 	        #tState := #now - #startupDelay;   // geen nieuwe opstarttijd
+	    END_IF;
+	    IF #st < 900 THEN
+	        #tError := #now;   // zo meet restartDelay de tijd in de fouttoestand
 	    END_IF;
 	END_REGION
 
@@ -1175,50 +1148,6 @@ BEGIN
 	    END_IF;
 	END_REGION
 
-	REGION Eigen adresclaim: verzoeken beantwoorden (ownClaim, ISO 11783-5 en -3)
-	    IF #ownClaim AND #st <> 0 THEN
-	        IF #lostAddress AND #st < 900 THEN
-	            // adres verloren: wachtrij leegmaken (een frame dat onderweg is blijft vooraan), Cannot Claim
-	            // sturen vanaf 0xFE en stoppen
-	            IF #txState = 1 THEN
-	                #q.count := 1;
-	            ELSE
-	                #q.count := 0;
-	            END_IF;
-	            #tpState := 0;
-	            #statusOn := FALSE;
-	            #ok := "TCC_Push"(id := 16#18EEFFFE, data := #isoName, q := #q);
-	            #claimed := FALSE;
-	            #claimReq := FALSE;
-	            #nackReq := FALSE;
-	            #st := 909;
-	        ELSIF #claimed AND #st < 900 THEN
-	            IF #claimReq THEN   // Address Claimed aan iedereen
-	                IF "TCC_Push"(id := 16#18EEFF00 OR BYTE_TO_DWORD(#myAddress), data := #isoName, q := #q) THEN
-	                    #claimReq := FALSE;
-	                    #claimsSent := #claimsSent + 1;
-	                END_IF;
-	            END_IF;
-	            IF #nackReq THEN   // Acknowledgement (PGN 0xE800) aan iedereen: NACK voor de gevraagde PGN
-	                #d := #ff8;
-	                #d[0] := 16#01;
-	                #d[4] := #nackSa;
-	                #d[5] := #nackPgn[0];
-	                #d[6] := #nackPgn[1];
-	                #d[7] := #nackPgn[2];
-	                IF "TCC_Push"(id := 16#18E8FF00 OR BYTE_TO_DWORD(#myAddress), data := #d, q := #q) THEN
-	                    #nackReq := FALSE;
-	                    #nacksSent := #nacksSent + 1;
-	                END_IF;
-	            END_IF;
-	        ELSIF #st = 909 AND #claimReq THEN   // na verlies: op een verzoek aan iedereen antwoorden met Cannot Claim
-	            IF "TCC_Push"(id := 16#18EEFFFE, data := #isoName, q := #q) THEN
-	                #claimReq := FALSE;
-	            END_IF;
-	        END_IF;
-	    END_IF;
-	END_REGION
-
 	REGION Transport protocol – zender (TP en ETP)
 	    CASE #tpState OF
 	        1:  // TP: Request To Send
@@ -1248,12 +1177,14 @@ BEGIN
 	                ELSE
 	                    #ok := "TCC_Push"(id := #idEtpCm, data := #d, q := #q);
 	                END_IF;
+	                #diag.tpAbortsSent := #diag.tpAbortsSent + 1;
 	                #diag.tpAbortReason := 16#03;
 	                #tpState := 9;
 	            END_IF;
 
 	        3:  // TP: gevraagde DT-pakketten in de wachtrij zetten zolang er plaats is
-	            WHILE #tpNext <= #tpEnd AND #q.count < 64 DO
+	            // hoogstens 48 frames in de wachtrij: er blijft plaats voor het statusbericht (elke 2 s) en de adresclaim
+	            WHILE #tpNext <= #tpEnd AND #q.count < 48 DO
 	                #d[0] := DINT_TO_BYTE(#tpNext);
 	                FOR #k := 0 TO 6 DO
 	                    #i := (#tpNext - 1) * 7 + #k;
@@ -1300,7 +1231,7 @@ BEGIN
 	            END_IF;
 
 	        14:  // ETP: pakketten van het venster (volgnummer 1..n ten opzichte van de offset)
-	            WHILE #tpNext <= #tpEnd AND #q.count < 64 DO
+	            WHILE #tpNext <= #tpEnd AND #q.count < 48 DO   // plaats voor het statusbericht
 	                #d[0] := DINT_TO_BYTE(#tpNext - #tpOffset);
 	                FOR #k := 0 TO 6 DO
 	                    #i := (#tpNext - 1) * 7 + #k;
@@ -1375,10 +1306,13 @@ BEGIN
 	    #error := #st >= 900;
 	    #state := #st;
 	    CASE #st OF
-	        0: #diag.stateText := 'uit';
+	        0:
+	            IF #enable THEN
+	                #diag.stateText := 'wacht op tcAddress (ISO_Network)';
+	            ELSE
+	                #diag.stateText := 'uit';
+	            END_IF;
 	        1, 2: #diag.stateText := 'ontvangstfilter instellen';
-	        3, 4: #diag.stateText := 'TC zoeken';
-	        6, 7: #diag.stateText := 'adres claimen';
 	        5: #diag.stateText := 'wacht op de TC (opstarttijd)';
 	        10: #diag.stateText := 'aanmelden';
 	        20, 21, 22: #diag.stateText := 'versie uitwisselen';
@@ -1397,7 +1331,6 @@ BEGIN
 	        906: #diag.stateText := 'fout: TC weigert beschrijving';
 	        907: #diag.stateText := 'fout: geen antwoord van de TC';
 	        908: #diag.stateText := 'fout: activeren geweigerd';
-	        909: #diag.stateText := 'fout: adres verloren (Cannot Claim)';
 	        ELSE
 	            #diag.stateText := '';
 	    END_CASE;
